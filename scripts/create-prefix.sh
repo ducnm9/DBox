@@ -40,6 +40,9 @@ WINEDEBUG=-all "$WINE" reg add 'HKCU\Software\Wine\Explorer' /v Desktop /d Defau
 WINEDEBUG=-all "$WINE" reg add 'HKCU\Software\Wine\Explorer\Desktops' /v Default /d "$WIN_DESKTOP_RES" /f \
   2>>"$LOG_DIR/prefix.log" || true
 
+# Trang trí desktop cho giống Windows (nền xanh + icon).
+bash "$(dirname "$0")/theme-desktop.sh" || warn "Bỏ qua trang trí desktop."
+
 log "Prefix sẵn sàng."
 log "  Ổ C:  -> $WINEPREFIX/drive_c"
 log "  Desktop Windows -> $WINEPREFIX/drive_c/users/$USER/Desktop"

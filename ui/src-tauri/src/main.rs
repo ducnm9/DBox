@@ -159,18 +159,43 @@ fn list_apps() -> Vec<AppEntry> {
             }
             let key = cols[0].trim();
             let name = cols[1].trim();
-            let installed = app_installed_marker(key);
+            let launch = catalog_launch(key).unwrap_or_default();
+            let installed = !launch.is_empty() || app_installed_marker(key);
             v.push(AppEntry {
                 key: key.to_string(),
                 name: name.to_string(),
                 kind: "catalog".into(),
                 installed,
-                // Với app catalog, "launch" để rỗng; mở qua desktop/Start sau.
-                launch: String::new(),
+                launch,
             });
         }
     }
     v
+}
+
+/// Tìm đường dẫn .exe (unix path) của app catalog nếu đã cài. None nếu chưa thấy.
+fn catalog_launch(key: &str) -> Option<String> {
+    let c = prefix_dir().join("drive_c");
+    let candidates: Vec<PathBuf> = match key {
+        "firefox" => vec![c.join("Program Files/Mozilla Firefox/firefox.exe")],
+        "7zip" => vec![
+            c.join("Program Files/7-Zip/7zFM.exe"),
+            c.join("Program Files/7-Zip/7z.exe"),
+        ],
+        "notepadpp" => vec![
+            c.join("Program Files/Notepad++/notepad++.exe"),
+            c.join("Program Files (x86)/Notepad++/notepad++.exe"),
+        ],
+        "unikey" => vec![
+            c.join(key).join("UniKeyNT.exe"),
+            c.join(key).join("UniKey.exe"),
+        ],
+        _ => vec![],
+    };
+    candidates
+        .into_iter()
+        .find(|p| p.exists())
+        .map(|p| p.display().to_string())
 }
 
 /// Đoán app catalog đã cài chưa (có file tải trong dl/ hoặc thư mục trong C:).
