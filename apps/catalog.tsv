@@ -1,0 +1,7 @@
+# Catalog app miễn phí cho DBox. TAB phân cách.
+# key    tên hiển thị       url_tải                                                                          tham_số_cài_thầm   ghi_chú
+# Dòng bắt đầu bằng # bị bỏ qua. URL có thể cập nhật khi version đổi.
+firefox	Firefox	https://download.mozilla.org/?product=firefox-latest&os=win64&lang=vi	/S	Trình duyệt (Mozilla, free)
+7zip	7-Zip	https://www.7-zip.org/a/7z2408-x64.exe	/S	Giải nén (cập nhật version nếu 404)
+notepadpp	Notepad++	https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.6.9/npp.8.6.9.Installer.x64.exe	/S	Soạn thảo code (free)
+unikey	Unikey	https://www.unikey.org/assets/release/unikey46RC2-230919-win64.zip		Gõ tiếng Việt (file zip, giải nén tay)

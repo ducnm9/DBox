@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DBox</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand"><span class="logo">▦</span> DBox</div>
+        <div id="status" class="status status--busy">Đang kiểm tra…</div>
+      </header>
+
+      <main>
+        <section id="setup" class="panel hidden">
+          <h2>Thiết lập lần đầu</h2>
+          <p class="muted">DBox cần cài Wine runtime và tạo ổ C: ảo trước khi dùng.</p>
+          <div class="steps">
+            <button id="btn-setup" class="btn btn--primary">1 · Cài Wine (GPTK)</button>
+            <button id="btn-prefix" class="btn">2 · Tạo ổ C: ảo</button>
+            <button id="btn-provision" class="btn">3 · Cài app mặc định</button>
+          </div>
+          <pre id="setup-log" class="log hidden"></pre>
+        </section>
+
+        <section id="library" class="panel">
+          <div class="library-head">
+            <h2>Ứng dụng</h2>
+            <div class="actions">
+              <button id="btn-desktop" class="btn">🖥 Mở desktop Windows</button>
+              <button id="btn-refresh" class="btn btn--ghost">↻</button>
+            </div>
+          </div>
+          <div id="grid" class="grid"></div>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

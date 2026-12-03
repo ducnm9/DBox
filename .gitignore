@@ -1,0 +1,17 @@
+# Runtime & dữ liệu nặng - không commit
+/runtime/
+/dl/
+/log/
+/dist/
+*.icns
+.DS_Store
+
+# Giữ lại cấu trúc thư mục rỗng
+!/assets/.gitkeep
+
+# Tauri / Node
+/ui/node_modules/
+/ui/dist/
+/ui/src-tauri/target/
+/ui/app-icon.png
+/ui/src-tauri/gen/
