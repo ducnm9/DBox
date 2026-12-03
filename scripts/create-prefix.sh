@@ -33,17 +33,22 @@ EOF
 }
 set_win_version "$WIN_VERSION"
 
-# Bật virtual desktop (chế độ "desktop Windows trong cửa sổ") qua registry.
-# Tương đương winecfg > Graphics > Emulate a virtual desktop.
-WINEDEBUG=-all "$WINE" reg add 'HKCU\Software\Wine\Explorer' /v Desktop /d Default /f \
-  2>>"$LOG_DIR/prefix.log" || true
-WINEDEBUG=-all "$WINE" reg add 'HKCU\Software\Wine\Explorer\Desktops' /v Default /d "$WIN_DESKTOP_RES" /f \
-  2>>"$LOG_DIR/prefix.log" || true
+# CHẾ ĐỘ ROOTLESS: KHÔNG bật virtual desktop (desktop ảo Wine không vẽ được nền
+# trên macOS mới). Mỗi app Windows mở thành một cửa sổ Mac riêng.
+# Nếu lỡ có cấu hình desktop cũ thì gỡ đi.
+WINEDEBUG=-all "$WINE" reg delete 'HKCU\Software\Wine\Explorer' /v Desktop /f \
+  2>/dev/null || true
 
-# Trang trí desktop cho giống Windows (nền xanh + icon).
-bash "$(dirname "$0")/theme-desktop.sh" || warn "Bỏ qua trang trí desktop."
+# Tách các thư mục người dùng của Wine khỏi thư mục thật của macOS (riêng tư +
+# tự chứa). Mặc định Wine symlink Desktop/My Documents... vào ~/ của bạn.
+isolate_userdir() { # tên thư mục trong users/$USER
+  local d="$WINEPREFIX/drive_c/users/$USER/$1"
+  if [[ -L "$d" ]]; then rm "$d"; mkdir -p "$d"; fi
+}
+for sub in Desktop Documents Downloads Music Pictures Videos; do
+  isolate_userdir "$sub"
+done
 
-log "Prefix sẵn sàng."
+log "Prefix sẵn sàng (rootless — mỗi app một cửa sổ)."
 log "  Ổ C:  -> $WINEPREFIX/drive_c"
-log "  Desktop Windows -> $WINEPREFIX/drive_c/users/$USER/Desktop"
-log "Bước tiếp: scripts/run-desktop.sh để mở desktop Windows ảo."
+log "Bước tiếp: scripts/run-desktop.sh (mở File Manager), hoặc chạy app DBox."

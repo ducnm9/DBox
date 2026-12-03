@@ -12,7 +12,7 @@ WIN_VERSION="${WIN_VERSION:-win10}"        # winecfg windows version
 # ---- Wine backend ----------------------------------------------------------
 # gptk        : Apple Game Porting Toolkit (có D3DMetal, cần Xcode) - khuyến nghị
 # wine-cx     : Gcenx wine-crossover (miễn phí, không D3DMetal, hợp game cũ)
-WINE_BACKEND="${WINE_BACKEND:-gptk}"
+WINE_BACKEND="${WINE_BACKEND:-wine-cx}"
 
 # ---- Paths -----------------------------------------------------------------
 ROOT_DIR="${ROOT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -37,12 +37,17 @@ resolve_wine() {
   if [[ -n "${WINE_BIN:-}" && -x "${WINE_BIN:-}" ]]; then echo "$WINE_BIN"; return; fi
   # 2) các vị trí thường gặp
   local candidates=(
+    "$RUNTIME_DIR/wine-staging/Wine Staging.app/Contents/Resources/wine/bin/wine64"
+    "$RUNTIME_DIR/wine-staging/Wine Staging.app/Contents/Resources/wine/bin/wine"
     "/usr/local/opt/game-porting-toolkit/bin/wine64"
     "/opt/homebrew/opt/game-porting-toolkit/bin/wine64"
     "/Applications/Game Porting Toolkit.app/Contents/Resources/wine/bin/wine64"
-    "/Applications/Wine Stable.app/Contents/Resources/wine/bin/wine64"
     "/Applications/Wine Staging.app/Contents/Resources/wine/bin/wine64"
+    "/Applications/Wine Staging.app/Contents/Resources/wine/bin/wine"
+    "/Applications/Wine Stable.app/Contents/Resources/wine/bin/wine64"
+    "/Applications/Wine Stable.app/Contents/Resources/wine/bin/wine"
     "/Applications/Wine Devel.app/Contents/Resources/wine/bin/wine64"
+    "/Applications/Wine Devel.app/Contents/Resources/wine/bin/wine"
     "/usr/local/bin/wine64"
     "/usr/local/bin/wine"
     "/opt/homebrew/bin/wine64"

@@ -7,35 +7,43 @@
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
-    <div id="app">
-      <header class="topbar">
-        <div class="brand"><span class="logo">▦</span> DBox</div>
-        <div id="status" class="status status--busy">Đang kiểm tra…</div>
-      </header>
+    <div id="desktop">
+      <div class="watermark"></div>
+      <div id="icons" class="icons"></div>
 
-      <main>
-        <section id="setup" class="panel hidden">
-          <h2>Thiết lập lần đầu</h2>
-          <p class="muted">DBox cần cài Wine runtime và tạo ổ C: ảo trước khi dùng.</p>
+      <section id="setup" class="win hidden">
+        <div class="win-title">Thiết lập lần đầu</div>
+        <div class="win-body">
+          <p>DBox cần cài Wine và tạo ổ C: ảo trước khi dùng.</p>
           <div class="steps">
-            <button id="btn-setup" class="btn btn--primary">1 · Cài Wine (GPTK)</button>
+            <button id="btn-setup" class="btn btn--primary">1 · Cài Wine</button>
             <button id="btn-prefix" class="btn">2 · Tạo ổ C: ảo</button>
             <button id="btn-provision" class="btn">3 · Cài app mặc định</button>
           </div>
           <pre id="setup-log" class="log hidden"></pre>
-        </section>
+        </div>
+      </section>
 
-        <section id="library" class="panel">
-          <div class="library-head">
-            <h2>Ứng dụng</h2>
-            <div class="actions">
-              <button id="btn-desktop" class="btn">🖥 Mở desktop Windows</button>
-              <button id="btn-refresh" class="btn btn--ghost">↻</button>
-            </div>
-          </div>
-          <div id="grid" class="grid"></div>
-        </section>
-      </main>
+      <div id="toast" class="toast hidden"></div>
+
+      <div id="startmenu" class="startmenu hidden">
+        <div class="sm-list" id="sm-list"></div>
+        <div class="sm-foot">
+          <button id="btn-refresh" class="sm-btn">↻ Làm mới</button>
+          <button id="btn-setup-open" class="sm-btn">⚙ Thiết lập</button>
+        </div>
+      </div>
+
+      <footer class="taskbar">
+        <button id="btn-start" class="start" title="Start">
+          <svg viewBox="0 0 24 24" width="22" height="22"><path fill="#fff" d="M2 4l9-1.3v8.5H2zM12 2.5L22 1v10.2H12zM2 12.8h9v8.5L2 20zM12 12.8h10V23l-10-1.5z"/></svg>
+        </button>
+        <div id="tasks" class="tasks"></div>
+        <div class="tray">
+          <div id="status" class="status status--busy" title="Trạng thái"></div>
+          <div id="clock" class="clock"></div>
+        </div>
+      </footer>
     </div>
     <script type="module" src="/src/main.js"></script>
   </body>

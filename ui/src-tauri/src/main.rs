@@ -88,7 +88,15 @@ struct AppStatus {
 }
 
 fn wine_bin() -> Option<PathBuf> {
+    let local = repo_root().join("runtime/wine-staging/Wine Staging.app/Contents/Resources/wine/bin");
+    for n in ["wine64", "wine"] {
+        let p = local.join(n);
+        if p.exists() {
+            return Some(p);
+        }
+    }
     let candidates = [
+        "/Applications/Wine Staging.app/Contents/Resources/wine/bin/wine",
         "/usr/local/opt/game-porting-toolkit/bin/wine64",
         "/opt/homebrew/opt/game-porting-toolkit/bin/wine64",
         "/Applications/Game Porting Toolkit.app/Contents/Resources/wine/bin/wine64",
@@ -238,6 +246,17 @@ fn open_app(target: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn open_c_drive() -> Result<(), String> {
+    // Mở ổ C: ảo trong Finder (thư mục chứa file của "Windows").
+    let d = prefix_dir().join("drive_c");
+    Command::new("open")
+        .arg(&d)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn tail_log(name: String) -> String {
     let p: PathBuf = if Path::new(&name).is_absolute() {
         PathBuf::from(&name)
@@ -257,6 +276,7 @@ fn main() {
             provision,
             open_desktop,
             open_app,
+            open_c_drive,
             tail_log
         ])
         .run(tauri::generate_context!())

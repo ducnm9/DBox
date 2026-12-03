@@ -25,11 +25,14 @@ case "$WINE_BACKEND" in
       || die "Cài GPTK thất bại. Xem lại log brew ở trên. Có thể thử WINE_BACKEND=wine-cx."
     ;;
   wine-cx)
-    log "Cài Gcenx wine-stable (miễn phí, hợp game cũ)..."
+    log "Cài Gcenx wine@staging (Wine 11, hợp macOS mới + game đời mới)..."
     brew tap gcenx/wine || true
     brew trust gcenx/wine 2>/dev/null || true
-    brew install --cask wine-stable \
-      || die "Cài wine-stable thất bại. Xem log brew ở trên."
+    # wine@staging xung đột với GPTK/wine-stable — gỡ nếu đang có.
+    brew uninstall --cask game-porting-toolkit 2>/dev/null || true
+    brew uninstall --cask wine-stable 2>/dev/null || true
+    brew install --cask wine@staging \
+      || die "Cài wine@staging thất bại. Xem log brew ở trên."
     ;;
   *)
     die "WINE_BACKEND không hợp lệ: $WINE_BACKEND (chọn gptk hoặc wine-cx)"
