@@ -17,17 +17,12 @@ log "Kiểm tra môi trường..."
 if /usr/bin/pgrep -q oahd || arch -x86_64 /usr/bin/true 2>/dev/null; then r=0; else r=1; fi
 check "Rosetta 2 (chạy: softwareupdate --install-rosetta)" $r
 
-# Homebrew
-command -v brew >/dev/null 2>&1; check "Homebrew" $?
-
-# Xcode (GPTK cần)
-if [[ "$WINE_BACKEND" == "gptk" ]]; then
-  xcode-select -p >/dev/null 2>&1; check "Xcode command line tools (cần cho GPTK)" $?
-fi
+# Homebrew (chỉ cần khi build Wine từ mã nguồn: scripts/build-wine-cx.sh)
+command -v brew >/dev/null 2>&1; check "Homebrew (để build Wine)" $?
 
 # Wine
 w="$(resolve_wine)"
-[[ -n "$w" ]]; check "Wine backend ($WINE_BACKEND)${w:+ -> $w}" $?
+[[ -n "$w" ]]; check "Wine, bộ chạy $DBOX_BACKEND${w:+ -> $w}" $?
 
 # Dung lượng trống (cần nhiều cho Garena/FC Online ~45GB; game cổ thì ít)
 free_gb=$(df -g "$HOME" | awk 'NR==2{print $4}')

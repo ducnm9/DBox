@@ -1,163 +1,146 @@
-# Bắt log và gỡ lỗi trong DBox
+# Logging and debugging
 
-## Tóm tắt
+## Overview
 
-| Lớp | Làm gì | Mã nguồn |
+| Layer | What it does | Source |
 |---|---|---|
-| 1. Log từng lần chạy app | Mỗi lần mở app một file log, có bối cảnh ở đầu file | `ui/src-tauri/src/apprun.rs` |
-| 2. Theo dõi app | Biết khi nào có cửa sổ, thoát, crash, không chạy được, không mở cửa sổ | `apprun.rs` |
-| 3. Nhận diện lỗi đã biết | Đọc log, đổi dòng lỗi của Wine thành thông báo tiếng Việt; bộ thử tương thích | `apprun.rs` (`match_line`), `compat.rs` |
-| 4. Chẩn đoán và báo cáo | Chạy app với log chi tiết; xuất báo cáo lỗi (zip, đã xoá thông tin cá nhân) | `apprun.rs` (`diag_preset`), `report.rs` |
-| 5. Log của DBox | `dbox.log` có mức độ, tự xoay vòng; lỗi JavaScript của giao diện cũng ghi vào | `dlog.rs` |
-| + Tiến trình mồ côi | Phát hiện app Windows còn cửa sổ nhưng đã mất wineserver | `orphan.rs` |
+| 1. Per-run log | One log file per program launch, with context in the header | `ui/src-tauri/src/apprun.rs` |
+| 2. Run tracking | Detects first window, exit, crash, failure to start, no window | `apprun.rs` |
+| 3. Known errors | Turns Wine error lines into plain messages; compatibility runner | `apprun.rs` (`match_line`), `compat.rs` |
+| 4. Diagnostics and reports | Runs a program with verbose Wine channels; exports a bug report with personal data removed | `apprun.rs` (`diag_preset`), `report.rs` |
+| 5. DBox log | `dbox.log` with levels and rotation; UI JavaScript errors go there too | `dlog.rs` |
+| + Orphans | Finds Windows programs whose wineserver is gone | `orphan.rs` |
 
-## Log ở đâu
+## Where the logs are
 
-| File | Nội dung |
+| File | Contents |
 |---|---|
-| `~/Library/Logs/DBox/dbox.log` | Log của DBox: mở/đóng app, kết quả từng lần chạy, thoát DBox, tiến trình mồ côi, lỗi giao diện. Xoay vòng ở 2 MB (`dbox.1.log`, `dbox.2.log`). |
-| `~/Library/Logs/DBox/apps/<app>-<thời gian>.log` | Mỗi lần mở app một file. Giữ 20 file gần nhất, tối đa 5 MB mỗi file (100 MB ở chế độ chẩn đoán). |
-| `~/Library/Logs/DBox/apps/<app>-chandoan-<thời gian>.log` | Lần chạy ở chế độ chẩn đoán. |
-| `~/Library/Logs/DBox/apps/<app>-<thời gian>.sample.txt` | Ngăn xếp của app (lệnh `sample`), tự chụp khi app chạy 30 giây mà chưa có cửa sổ. |
-| `~/Downloads/DBox-bao-cao-<thời gian>.zip` | Báo cáo lỗi (xem dưới). |
-| `log/run-*.log` (trong repo) | Chỉ khi chạy `scripts/run-desktop.sh` bằng tay. |
+| `~/Library/Logs/DBox/dbox.log` | DBox events: launches and results, quit, orphans, compatibility rules applied, UI errors. Rotates at 2 MB (`dbox.1.log`, `dbox.2.log`). |
+| `~/Library/Logs/DBox/apps/<app>-<time>.log` | One file per launch. The 20 newest are kept, up to 5 MB each (100 MB in diagnostic mode). |
+| `~/Library/Logs/DBox/apps/<app>-chandoan-<time>.log` | A diagnostic-mode run. |
+| `~/Library/Logs/DBox/apps/<app>-<time>.sample.txt` | Stack sample (`sample`), taken automatically when a program has run 30 s without a window. |
+| `~/Library/Logs/DBox/scripts/` (release) or `log/` (dev) | Output of the setup scripts. |
+| `~/Downloads/DBox-bao-cao-<time>.zip` | Bug report (see below). |
 
-Mức log của DBox: mặc định `info`. `DBOX_LOG=debug` bật log chi tiết, gồm vị trí từng cửa sổ Windows
-(`dock.rs`, trước đây ghi ra `/tmp/dbox-dock.log`).
+The DBox log level defaults to `info`. `DBOX_LOG=debug` adds every Windows window that `dock.rs`
+inspects (process, role, size, position, adopted or not).
 
-## Trong giao diện
+## In the UI
 
-- **Thông báo trên taskbar** khi app crash, không chạy được hoặc không mở cửa sổ, kèm nút **Xem log**
-  (mở bằng Console) và **Báo cáo** (xuất báo cáo cho đúng lần chạy đó).
-- **Tiến trình mồ côi**: thông báo "… không còn phản hồi (Wine đã dừng giữa chừng)" với nút
-  **Đóng chúng**.
-- **Chuột phải vào icon app** > *Mở ở chế độ chẩn đoán*: chọn nhóm log chi tiết (bảng dưới).
-- **Start menu** > **Báo cáo lỗi**: xuất báo cáo với 5 lần chạy gần nhất.
+- **Taskbar notice** when a program crashes, fails to start or opens no window, with **Xem log**
+  (open in Console) and **Báo cáo** (export a report for that run).
+- **Orphans:** "… không còn phản hồi (Wine đã dừng giữa chừng)" with **Đóng chúng** (close them).
+- **Right-click an app icon › Mở ở chế độ chẩn đoán** runs it in a diagnostic preset (table below).
+- **Start menu › Báo cáo lỗi** exports a report covering the last 5 runs.
 
-## Đọc một file log app
+## Reading a run log
 
 ```
 # DBox: Game thử 32-bit
 # thời gian   : 2026-12-04 10:21:02 +0700
 # lệnh        : /…/tests/crash/crashtest32.exe segv
 # macOS       : 27.2.1 (26B131), Apple M1 Max
-# Wine        : wine-11.21 (Staging) (…/bin/wine)
-# exe         : x86, DLL đồ hoạ: (không import trực tiếp)      <- 32/64-bit, DirectX nó dùng
-# imports     : kernel32.dll …                                 <- DLL nó cần khi khởi động
-# WINEDEBUG   : err+all,fixme-all                              <- biến môi trường Wine thật sự dùng
-# MVK_CONFIG_LOG_LEVEL: 1
+# Wine        : wine-11.0 (…/bin/wine)
+# exe         : x86, DLL đồ hoạ: (không import trực tiếp)      <- 32/64-bit, DirectX DLLs imported
+# imports     : kernel32.dll …                                 <- DLLs needed at load time
+# WINEDEBUG   : err+all,fixme-all                              <- the Wine environment actually used
 # ----------------------------------------------------------------------
-[DBox] lưu ý: App 32-bit: chạy chậm hơn bản 64-bit …           <- suy ra từ file .exe trước khi chạy
-[DBox] có cửa sổ sau 1.0 giây                                    <- thời gian khởi động
-wine: Unhandled page fault on write access to 00000000 …        <- đầu ra thật của Wine
-[DBox] phát hiện: App bị crash (…)                              <- DBox nhận ra lỗi đã biết
+[DBox] lưu ý: App 32-bit: …                                     <- inferred from the .exe before launch
+[DBox] có cửa sổ sau 1.0 giây                                   <- time to first window
+wine: Unhandled page fault on write access to 00000000 …       <- real Wine output
+[DBox] phát hiện: App bị crash (…)                             <- recognised error
 [DBox] kết thúc sau 7 giây, mã thoát Some(5), trạng thái Some(Crashed)
 ```
 
-Dòng bắt đầu bằng `[DBox]` do DBox ghi; còn lại là đầu ra của Wine và app.
+Lines starting with `[DBox]` are written by DBox. Everything else is Wine or program output.
 
-## Trạng thái của một lần chạy
+## Run states
 
-| Trạng thái | Nghĩa |
+| State | Meaning |
 |---|---|
-| `starting` | Đang chạy, chưa có cửa sổ |
-| `running` | Đã có cửa sổ |
-| `no_window` | Chạy quá 30 giây mà chưa có cửa sổ (treo, hoặc chạy ngầm). Tự chụp ngăn xếp. |
-| `exited` | Thoát. Nếu đã có cửa sổ mà tự thoát với mã lỗi thì vẫn có phát hiện `exit_code`. |
-| `crashed` | Crash, hoặc gọi hàm Windows mà Wine chưa có |
-| `failed` | Thiếu DLL / .NET, ổ C: ảo hỏng, hoặc thoát với mã lỗi trước khi có cửa sổ |
+| `starting` | Running, no window yet |
+| `running` | Has a window |
+| `no_window` | Over 30 s without a window (hung or background). A stack sample is taken. |
+| `exited` | Exited. An `exit_code` finding is still added if it had a window and exited with an error code. |
+| `crashed` | Crashed, or called a Windows function Wine does not implement |
+| `failed` | Missing DLL or .NET, broken C: drive, or an error exit before any window |
 
-Khi DBox tự đóng app (thoát DBox, bộ thử), mã thoát không được coi là lỗi (`closed_by_dbox`).
+When DBox closes a program itself (quit, test runner), the exit code is not an error
+(`closed_by_dbox`).
 
-## Lỗi DBox nhận ra được
+## Recognised errors
 
-Mỗi mẫu lấy từ dòng log thật hoặc từ mã nguồn Wine 11.21, có test (`nhan_dien_loi_tu_log_that`).
+Each pattern comes from a real log line or the Wine source, and is covered by the test
+`nhan_dien_loi_tu_log_that`.
 
-| Loại | Dấu hiệu | Thông báo |
+| Kind | Signature | Message |
 |---|---|---|
-| `missing_api` | `unimplemented function KERNEL32.dll.X` | App gọi hàm Windows X mà Wine chưa có |
-| `missing_dll` | `import_dll Library X.dll (…) not found` | App cần X.dll; gợi ý Visual C++ / .NET / DirectX runtime theo tên |
-| `missing_mono` | `Wine Mono is not installed` (`dlls/mscoree/metahost.c`) | App .NET, chưa cài Wine Mono |
-| `broken_prefix` | `wine: could not load kernel32.dll` (`dlls/ntdll/loader.c`) | Ổ C: ảo hỏng |
-| `load_fail` | `err:module:… could not load X, status …` | DLL có nhưng không nạp được |
-| `crash` | `Unhandled page fault` / `Unhandled exception` / `Unhandled stack overflow` / `err:seh:… unable to dispatch exception` | App bị crash |
-| `wine_diag` | `err:winediag:…` (kênh Wine dành cho cảnh báo cấu hình) | Wine cảnh báo: … |
-| `exit_code` | Mã thoát khác 0 | App thoát với mã lỗi N |
-| `wine_crash` | Tiến trình Wine bị dừng bằng tín hiệu (SIGSEGV…), trừ khi DBox tự đóng | Wine bị dừng đột ngột |
-| `no_window` | 30 giây chưa có cửa sổ | Có thể treo hoặc chạy ngầm |
-| `dx11` | File .exe import `d3d10/11.dll` khi bộ chạy là Wine Staging, hoặc `d3d12.dll` | Chưa hỗ trợ; gợi ý đổi sang bộ chạy CrossOver + DXMT |
-| `arch32` | File .exe 32-bit | Chậm hơn, D3D9 có thể không ổn định |
+| `missing_api` | `unimplemented function KERNEL32.dll.X` | The program calls Windows function X, which Wine lacks |
+| `missing_dll` | `import_dll Library X.dll (…) not found` | X.dll is missing; suggests the Visual C++ / .NET / DirectX runtime by name |
+| `missing_mono` | `Wine Mono is not installed` | .NET program without Wine Mono |
+| `broken_prefix` | `wine: could not load kernel32.dll` | Broken C: drive |
+| `load_fail` | `err:module:… could not load X, status …` | DLL present but failed to load |
+| `crash` | `Unhandled page fault` / `Unhandled exception` / `Unhandled stack overflow` / `err:seh:… unable to dispatch exception` | Crash |
+| `wine_diag` | `err:winediag:…` | Wine configuration warning |
+| `exit_code` | Non-zero exit | Exited with error code N |
+| `wine_crash` | Wine process killed by a signal (SIGSEGV…), unless DBox closed it | Wine stopped abruptly |
+| `no_window` | 30 s without a window | Possibly hung or running in the background |
+| `dx11` | Imports `d3d10/11.dll` on the staging backend, or `d3d12.dll` | Not supported; suggests the cx backend |
+| `arch32` | 32-bit exe | Slower; D3D9 may be unstable |
 
-**Thêm một lỗi mới:** lấy nguyên văn dòng log Wine, thêm một nhánh trong `match_line`
-(`apprun.rs`), thêm dòng đó vào test `nhan_dien_loi_tu_log_that`, và thêm loại vào `ORDER` trong
-`ui/src/main.js` nếu cần ưu tiên khi hiển thị.
+**Adding an error:** take the exact Wine log line, add a branch to `match_line` (`apprun.rs`), add
+the line to the test `nhan_dien_loi_tu_log_that`, and add the kind to `ORDER` in `ui/src/main.js`
+if it needs display priority.
 
-## Chế độ chẩn đoán
+## Diagnostic presets
 
-| Nhóm | WINEDEBUG | Khi nào dùng |
+| Preset | WINEDEBUG | Use for |
 |---|---|---|
-| Crash / không mở được | `err+all,fixme-all,+seh,+loaddll,+module` | App crash, không mở, thiếu DLL |
-| Đồ hoạ (DirectX) | `err+all,fixme-all,+d3d,+dxgi,+d3d9,+d3d11,+opengl` | Màn hình đen, lỗi hình, game không vào |
-| Âm thanh | `err+all,fixme-all,+dsound,+mmdevapi,+winmm,+coreaudio` | Không có tiếng |
-| Mạng | `err+all,fixme-all,+winsock,+winhttp,+wininet,+secur32,+crypt` | Không đăng nhập/kết nối được |
+| Crash / won't open | `err+all,fixme-all,+seh,+loaddll,+module` | Crashes, nothing opens, missing DLLs |
+| Graphics | `err+all,fixme-all,+d3d,+dxgi,+d3d9,+d3d11,+opengl` | Black screen, rendering glitches |
+| Audio | `err+all,fixme-all,+dsound,+mmdevapi,+winmm,+coreaudio` | No sound |
+| Network | `err+all,fixme-all,+winsock,+winhttp,+wininet,+secur32,+crypt` | Login or connection failures |
 
-Chỉ áp dụng cho một lần chạy. Log rất lớn (giới hạn 100 MB).
+A preset applies to one run. Logs can be large (capped at 100 MB).
 
-## Báo cáo lỗi (zip)
+## Bug report (zip)
 
-`system.txt` (macOS, chip, RAM, Rosetta, Wine, ổ C: ảo, ổ đĩa ảo, các khoá registry liên quan),
-`runs.json` (các lần chạy gần đây), `windows.json` (cửa sổ đang mở), `apps/` (log + ngăn xếp),
-`dbox.log`. Trước khi nén: thư mục nhà thành `~`, tên người dùng thành `<user>` (cả trong tên file).
+`system.txt` (macOS, chip, RAM, Rosetta, Wine, C: drive, drive mappings, relevant registry keys),
+`runs.json` (recent runs), `windows.json` (open windows), `apps/` (logs and stack samples),
+`dbox.log`. Before zipping, the home directory becomes `~` and the user name becomes `<user>`,
+including in file names.
 
-## Tiến trình mồ côi
+## Orphans
 
-Một app Windows là mồ côi khi nó dùng thư mục wineserver của ổ C: ảo DBox
-(`/tmp/.wine-<uid>/server-<dev>-<inode>/`, kiểm tra bằng `lsof`) và:
-- không còn wineserver nào sống cho ổ C: ảo đó (không dựa vào file `socket`: file này còn lại khi
-  server bị tắt cứng), hoặc
-- nó khởi động trước wineserver hiện tại (tiến trình Wine không nối lại được với server mới).
+A Windows process is an orphan when it uses the wineserver directory of a DBox C: drive
+(`/tmp/.wine-<uid>/server-<dev>-<inode>/`, checked with `lsof`) and either:
+- no wineserver is alive for that C: drive (the `socket` file is not trusted, because it survives a
+  hard kill), or
+- it started before the current wineserver (Wine processes cannot reconnect to a new server).
 
-DBox kiểm tra mỗi 10 giây. Tiến trình của bản Wine khác (CrossOver…) không bị đụng tới.
+DBox checks every 10 s. Processes of other Wine installations are ignored.
 
-## Cấu hình Wine liên quan
+## Low-level techniques that worked
 
-- `WINEDEBUG=err+all,fixme-all`: giữ lỗi, bỏ `fixme`. Trước đây mặc định là `err-all` (tắt cả lỗi).
-- `MVK_CONFIG_LOG_LEVEL=1`: MoltenVK chỉ báo lỗi (mặc định in ~150 dòng mỗi lần mở app).
-- `HKCU\Software\Wine\WineDbg\ShowCrashDialog=0`: khi bật (mặc định), app crash mở hộp thoại winedbg
-  và chờ người dùng bấm; ở chế độ rootless hộp thoại không hiện ra nên app trông như treo mãi. DBox
-  tự đặt giá trị này khi khởi động; `create-prefix.sh` cũng đặt.
-- `HKCU\Software\Wine\AppDefaults\<exe>\DllOverrides`: với mọi .exe có kèm `vcruntime140.dll` trong
-  cùng thư mục, DBox đặt các DLL VC++ runtime đi kèm thành `native,builtin` (quét ổ C: lúc khởi động
-  và mỗi lần mở app). Lý do: fclauncher.exe của FC Online (Themida) gặp bản builtin của Wine thì
-  máy ảo của Themida tính sai con trỏ (nửa cao lệch +1), lỗi truy cập bộ nhớ xảy ra khi Themida đang
-  giữ khoá, trình xử lý VEH của nó chờ chính khoá đó: 99% CPU, không cửa sổ. Cách nhận ra: `lldb -p`
-  luồng thứ 2 quay ở `lock cmpxchg` + `pause`; `WINEDEBUG=+seh` có `EXCEPTION_ACCESS_VIOLATION` rồi
-  `calling handler` không có `returned`. Xảy ra trên mọi Wine macOS đã thử (CX 26.2, 11.0, Staging 11.21).
+- **Busy process, no window:** `sample <pid> 3` shows where each thread spins. For Windows code,
+  attach with `lldb -p <pid>` (works under Rosetta), `thread list`, then `register read` and
+  `x/8i $pc` on the spinning thread. Always `detach`: a killed debug session leaves the process
+  stopped (`TX` in `ps`) until its `debugserver` is killed.
+- **Exception flow:** `WINEDEBUG=+seh,+timestamp` lists every exception and every vectored handler
+  call. A `calling handler` line without a matching `returned` means the handler never came back.
+- **Memory layout:** `WINEDEBUG=+virtual` logs every allocation (`map_view got mem …`). Compare a
+  faulting address with recent allocations.
+- **Who owns a window:** `CGWindowListCopyWindowInfo` gives the owner pid. `ps -o comm=` may show a
+  command-line fragment instead of the exe name.
+- **Dumping unpacked code:** `lldb -p <pid> -o "memory read --force --binary --outfile f.bin <start> <end>"`,
+  then `objdump -D -b binary -m i386:x86-64 --adjust-vma=<start>`.
 
-## Kiểm thử
+`docs/research/fc-online-case-study.md` walks through a full investigation using these.
 
-```bash
-bash tests/dx/build.sh && bash tests/crash/build.sh    # chương trình thử (cần brew install mingw-w64)
-cd ui/src-tauri
-cargo test --bin dbox                          # không cần Wine
-cargo test --bin dbox -- --include-ignored     # + chạy thật qua Wine (~11 giây)
-DBOX_TEST_KILL_SERVER=1 cargo test --bin dbox -- --ignored tat_mo_coi_that
-    # tạo rồi tắt một tiến trình mồ côi. TẮT CỨNG wineserver: mọi app Windows đang mở sẽ chết.
+## Known limits
 
-# Bộ thử độ tương thích (~70 giây cho 11 app), một dòng JSON mỗi app:
-ui/src-tauri/target/debug/dbox --compat tests/compat/apps.tsv --out /tmp/compat.jsonl
-```
-
-Thử giao diện báo lỗi mà không cần bấm chuột (chỉ bản dev):
-`DBOX_AUTORUN="Tên|/đường/dẫn/app.exe|tham số;Tên 2|notepad|" npm run tauri dev`
-
-Kết quả bộ thử độ tương thích (4/12/2026): 8 đạt / 11. Ba ca "lỗi" là lỗi mong đợi: D3D11 (chưa hỗ
-trợ), crash cố ý, thiếu DLL cố ý.
-
-## Giới hạn đã biết
-
-- winedbg chưa ghi backtrace vào log: chỉ có địa chỉ lỗi, chưa có danh sách hàm lúc crash.
-- Lỗi D3D11 không để lại dấu hiệu trong log Wine; DBox chỉ đoán từ việc file .exe import
-  `d3d11.dll` (game nạp DirectX động sẽ không được nhận ra).
-- Lệnh có sẵn (`notepad`) chạy qua `start.exe`, nên mã thoát là của `start.exe`.
-- Báo cáo lỗi chỉ lưu ra máy (chưa gửi lên máy chủ).
+- winedbg does not write a backtrace to the log: only the fault address.
+- Direct3D 11 failures leave no trace in Wine's log. DBox infers them from the `d3d11.dll` import,
+  so programs that load DirectX dynamically are not flagged.
+- Built-in commands (`notepad`) run through `start.exe`, so the exit code is `start.exe`'s.
+- Bug reports are saved locally only.

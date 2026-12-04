@@ -1,4 +1,4 @@
-# Runtime & dữ liệu nặng - không commit
+# Local runtime and heavy data (never committed)
 /runtime/
 /dl/
 /log/
@@ -6,7 +6,7 @@
 *.icns
 .DS_Store
 
-# Giữ lại cấu trúc thư mục rỗng
+# Keep the empty assets directory
 !/assets/.gitkeep
 
 # Tauri / Node
@@ -16,5 +16,5 @@
 /ui/app-icon.png
 /ui/src-tauri/gen/
 
-# Chương trình thử biên dịch ra (tests/*/build.sh)
+# Test programs built by tests/*/build.sh
 /tests/**/*.exe

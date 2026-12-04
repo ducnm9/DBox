@@ -154,7 +154,7 @@ pub fn logs_dir() -> PathBuf {
 }
 
 // ---- Nhận diện lỗi đã biết trong log Wine -------------------------------------
-// Mỗi mẫu lấy từ lỗi đã gặp thật (xem docs/review-directx-ux.md, tests/crash/crashtest.c).
+// Mỗi mẫu lấy từ lỗi đã gặp thật (xem docs/debugging.md, tests/crash/crashtest.c).
 
 /// Tìm lỗi đã biết trong một dòng log. None nếu dòng bình thường.
 pub fn match_line(line: &str) -> Option<Finding> {

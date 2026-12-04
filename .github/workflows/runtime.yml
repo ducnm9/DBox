@@ -1,0 +1,57 @@
+name: Build Wine runtime
+
+# Builds Wine from the CrossOver sources + DXMT and publishes the archive as a release asset
+# (tag RUNTIME_TAG from packaging/release.env). Run manually when packaging/release.env pins a
+# new runtime; the app release workflow downloads this asset instead of rebuilding Wine.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  runtime:
+    runs-on: macos-14
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Load pinned versions
+        run: |
+          set -a; . packaging/release.env; set +a
+          for k in CX_VERSION DXMT_VERSION RUNTIME_ID RUNTIME_TAG RUNTIME_ASSET; do echo "$k=${!k}" >> "$GITHUB_ENV"; done
+
+      - name: Install build tools
+        run: |
+          softwareupdate --install-rosetta --agree-to-license || true
+          brew install mingw-w64 bison freetype gnutls sdl2 vulkan-headers
+
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            dl/cx/crossover-sources-*.tar.gz
+            dl/wine-staging-*.tar.xz
+            dl/dxmt-*.tar.gz
+          key: runtime-dl-${{ env.RUNTIME_ID }}
+
+      - name: Build runtime
+        run: bash packaging/build-runtime.sh
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-wine-cx-log
+          path: log/build-wine-cx.log
+
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$RUNTIME_TAG" >/dev/null 2>&1 || \
+            gh release create "$RUNTIME_TAG" --prerelease --title "Wine runtime $RUNTIME_ID" \
+              --notes "Wine (CrossOver $CX_VERSION sources) + DXMT $DXMT_VERSION for DBox. Source: see THIRD_PARTY_NOTICES.md."
+          gh release upload "$RUNTIME_TAG" "dist/$RUNTIME_ASSET" "dist/$RUNTIME_ASSET.sha256" --clobber
+          echo "### Runtime sha256" >> "$GITHUB_STEP_SUMMARY"
+          echo '`'"$(cut -d' ' -f1 "dist/$RUNTIME_ASSET.sha256")"'`  -> set RUNTIME_SHA256 in packaging/release.env' >> "$GITHUB_STEP_SUMMARY"

@@ -1,104 +1,88 @@
 # DBox
 
-Một app kiểu **"Windows Lite" chạy trong macOS** (Apple Silicon): mở app là có môi trường Windows bên trong để chạy app và game Windows — giống app trong video demo chạy Pikachu Kawai 2003 trên Mac. Hỗ trợ chuột, bàn phím, internet, tay cầm (pair qua macOS). Đóng gói lại thành `.app` để chia sẻ.
+DBox runs Windows apps and games on Apple Silicon Macs without a Windows license or a virtual
+machine. It opens a Windows-style desktop in a Mac window. Each Windows program runs through Wine
+in its own window, which DBox keeps inside its frame and lists on its taskbar.
 
-Bên dưới là **Wine ở chế độ virtual desktop**: dựng một màn hình Windows ảo (ổ C:, desktop, trình quản lý file), cài và chạy `.exe` như Windows thật. Game/app **không có anti-cheat** chạy tốt. Xem phần [FC Online](#fc-online) cho trường hợp có anti-cheat.
+Verified on an M1 Max with macOS 27.2: Notepad++, Firefox, UniKey, the Garena launcher, and
+FC Online (Themida-protected launcher, XIGNCODE3 anti-cheat, Direct3D 11) from login to the lobby.
 
-## Kiến trúc
-- **Engine** (`scripts/*.sh`): lo Wine, ổ C: ảo, cài app, chạy `.exe`. Dùng được độc lập.
-- **UI** (`ui/`, Tauri = Rust + web): app DBox có giao diện, gọi xuống engine. Màn hình
-  chính là lưới app (bấm để chạy/cài), nút mở desktop Windows, bước thiết lập, trạng thái.
+## Features
 
-## Yêu cầu
-- Mac Apple Silicon (M1–M4), macOS 14+
-- Rosetta 2: `softwareupdate --install-rosetta --agree-to-license`
-- Homebrew, Xcode command line tools (cho backend GPTK)
-- Cho UI: Rust + Node (đã có). Tauri CLI cài kèm `npm install`.
+- **Windows desktop in a Mac window:** desktop icons, Start menu, taskbar, and controlled quit.
+  Quitting asks every Windows program to close first, so games and documents can save.
+- **Windows inside the frame:** DBox uses the macOS Accessibility API to place, move, minimize and
+  raise Wine's windows together with the DBox frame.
+- **DirectX 9/10/11:** Wine built from the CrossOver sources plus [DXMT](https://github.com/3Shain/dxmt),
+  which translates Direct3D 10/11 to Metal. D3D9 goes through Wine's OpenGL renderer.
+- **Install by drag and drop:** drop an `.exe`, `.msi`, `.zip` or folder onto DBox. Installers
+  run, and portable apps land on the Windows desktop.
+- **Isolated C: drive:** the Mac disk is not mapped as a Windows drive (no `Z:`).
+- **Compatibility rules:** for example, DBox disables GPU compositing for apps built on embedded
+  Chromium, uses the VC++ runtime that ships with an app, and keeps known games in windowed mode.
+  It never lets an app change the Mac display mode.
+- **Diagnostics:** a log for every run, recognised Wine errors explained in the UI, a diagnostic
+  mode per app, and an exportable bug report with personal data removed.
 
-## Chạy app DBox (UI)
+## Install
+
+1. Download `DBox-<version>-macos-arm64.dmg` from the releases page.
+2. Drag **DBox** onto **Applications**, then open it.
+3. Install Rosetta 2 if needed: `softwareupdate --install-rosetta --agree-to-license`.
+4. Grant DBox **Accessibility** access when asked (System Settings › Privacy & Security).
+5. Open **Thiết lập** (Setup) and create the virtual C: drive.
+
+If the build is not notarized, macOS blocks the first launch. Right-click DBox › Open, or run
+`xattr -dr com.apple.quarantine /Applications/DBox.app`. See `packaging/README-FIRST.txt`.
+
+**Requirements:** Apple Silicon Mac (M1 or later), macOS 14+, Rosetta 2, about 2 GB of disk for
+DBox plus whatever your apps need (FC Online needs about 45 GB). The UI is in Vietnamese.
+
+## Build from source
+
 ```bash
-cd ui
-npm install              # lần đầu
-npm run tauri dev        # mở app DBox để phát triển
-npm run tauri build      # xuất DBox.app + .dmg trong ui/src-tauri/target/release/bundle
-```
-Đổi icon: thay `ui/app-icon.png` rồi `npm run tauri icon app-icon.png`.
-
-## Cài nhanh
-```bash
-cd ~/Sites/macOS_win
-
-# 1) Kiểm tra máy
-bash scripts/check-deps.sh
-
-# 2) Cài Wine runtime (tải nặng, chạy 1 lần). Mặc định GPTK (có D3DMetal).
-bash scripts/setup-wine.sh
-
-# 3) Tạo ổ C: ảo
-bash scripts/create-prefix.sh
-
-# 4) Mở desktop Windows ảo
-bash scripts/run-desktop.sh
-
-# 5) Đóng gói thành .app
-bash scripts/build-app.sh
-open dist/DBox.app
+bash scripts/check-deps.sh                  # Apple Silicon, Rosetta, Homebrew, disk space
+bash scripts/setup-wine.sh                  # Wine Staging 11.21 into runtime/ (~230 MB)
+brew install mingw-w64 bison freetype gnutls sdl2 vulkan-headers
+bash scripts/build-wine-cx.sh               # Wine from the CrossOver sources (30-60 min)
+cd ui && npm install && npm run tauri dev   # run DBox from the repo
 ```
 
-## Cách dùng
-- `run-desktop.sh` — mở nguyên desktop Windows ảo.
-- `run-desktop.sh winefile` — mở trình quản lý file Windows (như trong video).
-- `run-desktop.sh "/đường/dẫn/game.exe"` — chạy thẳng một app `.exe` trong desktop.
+`docs/development.md` covers the scripts, tests and dev hooks. `docs/release.md` covers
+packaging, signing and the CI/CD pipeline.
 
-Cài app Windows: chép installer vào `dl/`, rồi
-`run-desktop.sh "dl/Setup.exe"`. File cài vào ổ C: tại `runtime/prefix/drive_c`.
+## Repository layout
 
-### App có sẵn
-```bash
-bash scripts/provision-apps.sh builtins   # Notepad, WordPad, File Manager, cmd... (không cần mạng)
-bash scripts/provision-apps.sh            # builtins + Firefox
-bash scripts/provision-apps.sh all        # thêm 7-Zip, Notepad++, Unikey
-bash scripts/provision-apps.sh notepadpp  # cài 1 app theo key
 ```
-Danh mục app miễn phí ở `apps/catalog.tsv` — tự sửa URL/thêm app. Shortcut hiện trên
-desktop Windows của DBox. (Chỉ liệt kê phần mềm free; không kèm app bản quyền.)
-
-## Cấu hình
-Đặt biến môi trường trước khi chạy script:
-| Biến | Mặc định | Ý nghĩa |
-|---|---|---|
-| `WINE_BACKEND` | `gptk` | `gptk` (D3DMetal) hoặc `wine-cx` (nhẹ, game cũ) |
-| `WIN_DESKTOP_RES` | `1280x800` | kích thước desktop ảo |
-| `WIN_VERSION` | `win10` | phiên bản Windows giả lập |
-| `APP_NAME` | `DBox` | tên app/bundle |
-
-## Cấu trúc
-```
-scripts/
-  config.sh         # biến dùng chung + helper
-  check-deps.sh     # kiểm tra điều kiện
-  setup-wine.sh     # cài Wine (GPTK / wine-crossover)
-  create-prefix.sh  # tạo ổ C: ảo + bật desktop mode
-  run-desktop.sh    # mở desktop / winefile / chạy .exe
-  build-app.sh      # xuất .app bundle
-runtime/            # (gitignore) ổ C: ảo
-dl/                 # (gitignore) installer tải về
-log/                # (gitignore) log chạy
-dist/               # (gitignore) .app xuất ra
+ui/                 DBox app (Tauri 2: Rust in ui/src-tauri, HTML/JS in ui/src)
+scripts/            Wine engine scripts (setup, build, prefix, launch); shipped inside DBox.app
+apps/catalog.tsv    free apps offered in the Start menu
+packaging/          release scripts: runtime archive, app bundle, DMG, signing
+tests/              DirectX and crash test programs, compatibility list
+docs/               architecture, development, release, debugging, research
+.github/workflows/  CI, runtime build, release
 ```
 
-## FC Online
-FC Online dùng anti-cheat **Anti-Cheat Expert (ACE)** và launcher đóng gói **Themida**.
-Tham khảo repo Linux [`caoanhhao/fconline-linux`](https://github.com/caoanhhao/fconline-linux):
-ở đó game + anti-cheat chạy **nguyên vẹn** dưới GE-Proton11 (Wine 11 Staging), **không** vá/bypass anti-cheat — chỉ xử lý tương thích (WebView2 109, DXVK, override dll, bắt lại dòng lệnh launcher).
+These are local and git-ignored: `runtime/` (Wine builds and virtual C: drives), `dl/`
+(downloads), `log/` and `dist/` (release output).
 
-Khi port sang macOS, ba thứ khác biệt:
-- **Không có Proton** → dùng GPTK/CrossOver; có thể cần Wine mới (11) để qua được lớp Themida.
-- **Không có Vulkan gốc** → DXVK đổi sang **D3DMetal**.
-- **Không có `/proc`** → trick "bắt dòng lệnh launcher" đổi sang `sysctl KERN_PROCARGS2`.
+## Documentation
 
-**Rủi ro thành thật:** lớp Themida + ACE có thể vẫn chặn trên Wine-macOS dù chạy được trên Proton-Linux, vì Wine trên Mac khác Wine trên Linux. Chỉ thử mới biết. Dự án **không** tìm cách vô hiệu hoá hay qua mặt anti-cheat; nếu ACE chặn, ta chuyển FC Online sang chạy trên một Windows thật (máy ảo/stream).
+| Document | Contents |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | Components, window management, data locations, compatibility rules |
+| [docs/development.md](docs/development.md) | Dev setup, scripts, tests, dev hooks |
+| [docs/release.md](docs/release.md) | Versioning, packaging, signing, notarization, CI/CD |
+| [docs/debugging.md](docs/debugging.md) | Logs, run states, recognised errors, diagnostic mode, bug reports |
+| [docs/wine-runtime.md](docs/wine-runtime.md) | Building Wine from the CrossOver sources, DXMT, benchmarks |
+| [docs/research/](docs/research/) | Market and licensing research, DirectX/UX review, FC Online case study |
+| [CHANGELOG.md](CHANGELOG.md) | Release notes |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Licenses of the embedded components |
 
-## Giới hạn
-- Chỉ hỗ trợ app/game Windows mà Wine chạy được.
-- Game có anti-cheat kernel-level thường không chạy — đó là giới hạn của Wine, không phải của dự án này.
+## Limits
+
+- DBox runs what Wine runs. It is not a virtual machine and contains no Windows code.
+- Kernel-mode anti-cheat drivers do not run under Wine. DBox does not try to bypass anti-cheat.
+- No Direct3D 12 yet (DXMT covers 10/11).
+- Wine is not a security sandbox. Windows programs run as your macOS user.
+- DBox depends on Rosetta 2 to run x86/x64 Windows code.

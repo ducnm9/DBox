@@ -10,11 +10,6 @@ WINE="$(resolve_wine)"
 [[ -n "$WINE" ]] || die "Chưa có Wine. Chạy setup-wine.sh và create-prefix.sh trước."
 [[ -f "$WINEPREFIX/system.reg" ]] || die "Chưa có prefix. Chạy create-prefix.sh trước."
 
-# Tăng tốc đồ họa nếu backend GPTK có D3DMetal.
-if [[ "$WINE_BACKEND" == "gptk" ]]; then
-  export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-d3d9,d3d10core,d3d11,dxgi=n}"
-fi
-
 target="${1:-winefile}"   # mặc định: File Manager (My Computer)
 ts="$(date +%Y%m%d-%H%M%S)"
 logf="$LOG_DIR/run-$ts.log"

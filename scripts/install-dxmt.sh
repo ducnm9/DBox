@@ -6,6 +6,7 @@
 #       scripts/install-dxmt.sh --remove <thư mục Wine> <ổ C: ảo>     (trả lại d3d11 của Wine)
 # Mặc định DXMT v0.80: bản cuối dùng giấy phép MIT (các bản sau chuyển sang LGPL).
 # Các DLL gốc của Wine được giữ ở <tên>.dll.wined3d để gỡ ra được.
+# Không có ổ C: ảo (vd lúc build runtime để phát hành): truyền "-" làm <ổ C: ảo>.
 . "$(dirname "$0")/config.sh"
 
 remove=0
@@ -30,6 +31,17 @@ if (( remove )); then
 fi
 
 SRC="$DL_DIR/dxmt/$VER"
+# Wine đã có DXMT (bản release: cài sẵn lúc build runtime, nằm trong DBox.app chỉ đọc): chỉ chép
+# winemetal.dll vào ổ C: ảo, không đụng tới thư mục Wine.
+if [[ -f "$LIB/x86_64-unix/winemetal.so" && -f "$LIB/x86_64-windows/d3d11.dll.wined3d" ]]; then
+  if [[ "$PFX" != "-" ]]; then
+    mkdir -p "$PFX/drive_c/windows/system32" "$PFX/drive_c/windows/syswow64"
+    cp -f "$LIB/x86_64-windows/winemetal.dll" "$PFX/drive_c/windows/system32/winemetal.dll"
+    cp -f "$LIB/i386-windows/winemetal.dll" "$PFX/drive_c/windows/syswow64/winemetal.dll"
+  fi
+  log "DXMT đã có trong $WINE_DIR (ổ C: ảo $PFX)"
+  exit 0
+fi
 if [[ ! -d "$SRC" ]]; then
   log "Tải DXMT $VER"
   mkdir -p "$DL_DIR/dxmt"
@@ -49,8 +61,10 @@ for a in x86_64-windows i386-windows; do
   cp -f "$SRC/$a/winemetal.dll" "$LIB/$a/winemetal.dll"
 done
 cp -f "$SRC/x86_64-unix/winemetal.so" "$LIB/x86_64-unix/winemetal.so"
-mkdir -p "$PFX/drive_c/windows/system32" "$PFX/drive_c/windows/syswow64"
-cp -f "$SRC/x86_64-windows/winemetal.dll" "$PFX/drive_c/windows/system32/winemetal.dll"
-cp -f "$SRC/i386-windows/winemetal.dll" "$PFX/drive_c/windows/syswow64/winemetal.dll"
-xattr -dr com.apple.quarantine "$LIB" 2>/dev/null
+xattr -dr com.apple.quarantine "$LIB" 2>/dev/null || true
+if [[ "$PFX" != "-" ]]; then
+  mkdir -p "$PFX/drive_c/windows/system32" "$PFX/drive_c/windows/syswow64"
+  cp -f "$SRC/x86_64-windows/winemetal.dll" "$PFX/drive_c/windows/system32/winemetal.dll"
+  cp -f "$SRC/i386-windows/winemetal.dll" "$PFX/drive_c/windows/syswow64/winemetal.dll"
+fi
 log "Đã cài DXMT $VER vào $WINE_DIR (ổ C: ảo $PFX)"

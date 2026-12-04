@@ -9,6 +9,7 @@ mod dock;
 mod importer;
 mod lnk;
 mod orphan;
+mod paths;
 mod report;
 
 use std::path::{Path, PathBuf};
@@ -20,35 +21,8 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 /// Tìm thư mục gốc repo (chứa scripts/config.sh).
-fn repo_root() -> PathBuf {
-    if let Ok(p) = std::env::var("DBOX_ROOT") {
-        let pb = PathBuf::from(p);
-        if pb.join("scripts/config.sh").exists() {
-            return pb;
-        }
-    }
-    // Đi ngược từ thư mục hiện tại.
-    if let Ok(mut dir) = std::env::current_dir() {
-        loop {
-            if dir.join("scripts/config.sh").exists() {
-                return dir;
-            }
-            if !dir.pop() {
-                break;
-            }
-        }
-    }
-    // Dự phòng: ../../ so với crate (ui/src-tauri -> repo root).
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    manifest
-        .parent()
-        .and_then(|p| p.parent())
-        .map(|p| p.to_path_buf())
-        .unwrap_or(manifest)
-}
-
 fn script(name: &str) -> PathBuf {
-    repo_root().join("scripts").join(name)
+    paths::resources().join("scripts").join(name)
 }
 
 /// Chạy một script, chờ xong, trả stdout+stderr. Lỗi nếu exit != 0.
@@ -60,7 +34,7 @@ fn run_script(name: &str, args: &[&str]) -> Result<String, String> {
     let out = Command::new("bash")
         .arg(&s)
         .args(args)
-        .current_dir(repo_root())
+        .current_dir(paths::data_dir())
         .output()
         .map_err(|e| format!("Chạy {} lỗi: {}", name, e))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -79,14 +53,14 @@ fn spawn_script(name: &str, args: &[&str]) -> Result<(), String> {
     if !s.exists() {
         return Err(format!("Không thấy script: {}", s.display()));
     }
-    let log = repo_root().join("log").join(format!("{}.live.log", name));
+    let log = paths::script_log_dir().join(format!("{}.live.log", name));
     let _ = std::fs::create_dir_all(log.parent().unwrap());
     let f = std::fs::File::create(&log).map_err(|e| e.to_string())?;
     let ferr = f.try_clone().map_err(|e| e.to_string())?;
     Command::new("bash")
         .arg(&s)
         .args(args)
-        .current_dir(repo_root())
+        .current_dir(paths::data_dir())
         .stdout(f)
         .stderr(ferr)
         .spawn()
@@ -102,21 +76,29 @@ struct AppStatus {
 }
 
 /// Bộ chạy Wine đang chọn: "staging" (Wine Staging) hoặc "cx" (Wine build từ mã nguồn CrossOver
-/// + DXMT, có D3D10/11). Lưu ở runtime/backend; DBOX_BACKEND ghi đè. Giống scripts/config.sh.
+/// + DXMT, có D3D10/11). Lựa chọn lưu ở runtime/backend; DBOX_BACKEND ghi đè. Bộ đã chọn mà không
+/// có thì dùng bộ còn lại; chưa chọn thì ưu tiên cx (bản release chỉ kèm cx). Giống scripts/config.sh.
 fn backend() -> String {
     let b = std::env::var("DBOX_BACKEND")
         .ok()
-        .or_else(|| std::fs::read_to_string(repo_root().join("runtime/backend")).ok())
+        .or_else(|| std::fs::read_to_string(paths::runtime_dir().join("backend")).ok())
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
-    if b == "cx" && cx_wine().is_some() { "cx".into() } else { "staging".into() }
+    let (cx, staging) = (cx_wine().is_some(), staging_wine().is_some());
+    match b.as_str() {
+        "staging" if staging || !cx => "staging".into(),
+        _ if cx => "cx".into(),
+        _ => "staging".into(),
+    }
 }
 
 /// Bản Wine CrossOver mới nhất đã build (runtime/wine-cx-<phiên bản>/bin/wine).
 fn cx_wine() -> Option<PathBuf> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(repo_root().join("runtime"))
-        .ok()?
-        .flatten()
+    // Bản dev: runtime/ của repo. Bản release: runtime/ đi kèm trong DBox.app.
+    let mut v: Vec<PathBuf> = paths::wine_dirs()
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flat_map(|rd| rd.flatten())
         .map(|e| e.path())
         .filter(|p| p.file_name().map(|n| n.to_string_lossy().starts_with("wine-cx-")).unwrap_or(false))
         .map(|p| p.join("bin/wine"))
@@ -126,32 +108,34 @@ fn cx_wine() -> Option<PathBuf> {
     v.pop()
 }
 
-fn wine_bin() -> Option<PathBuf> {
-    if backend() == "cx" {
-        return cx_wine();
-    }
-    let local = repo_root().join("runtime/wine-staging/Wine Staging.app/Contents/Resources/wine/bin");
+/// Wine Staging (bản Gcenx): runtime/wine-staging (scripts/setup-wine.sh) hoặc đã cài vào máy.
+fn staging_wine() -> Option<PathBuf> {
+    let local = paths::runtime_dir().join("wine-staging/Wine Staging.app/Contents/Resources/wine/bin");
     for n in ["wine64", "wine"] {
         let p = local.join(n);
         if p.exists() {
             return Some(p);
         }
     }
-    let candidates = [
+    [
         "/Applications/Wine Staging.app/Contents/Resources/wine/bin/wine",
-        "/usr/local/opt/game-porting-toolkit/bin/wine64",
-        "/opt/homebrew/opt/game-porting-toolkit/bin/wine64",
-        "/Applications/Game Porting Toolkit.app/Contents/Resources/wine/bin/wine64",
-        "/usr/local/bin/wine64",
-        "/usr/local/bin/wine",
-        "/opt/homebrew/bin/wine64",
-        "/opt/homebrew/bin/wine",
-    ];
-    candidates.iter().map(PathBuf::from).find(|p| p.exists())
+        "/Applications/Wine Staging.app/Contents/Resources/wine/bin/wine64",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .find(|p| p.exists())
+}
+
+fn wine_bin() -> Option<PathBuf> {
+    if backend() == "cx" {
+        cx_wine()
+    } else {
+        staging_wine()
+    }
 }
 
 fn prefix_dir() -> PathBuf {
-    repo_root().join(if backend() == "cx" { "runtime/prefix-cx" } else { "runtime/prefix" })
+    paths::runtime_dir().join(if backend() == "cx" { "prefix-cx" } else { "prefix" })
 }
 
 #[derive(Serialize)]
@@ -159,11 +143,14 @@ struct BackendInfo {
     current: String,
     /// Có bản Wine CrossOver đã build để chuyển sang không.
     cx_available: bool,
+    /// Có cả hai bộ chạy để đổi qua lại không (bản release chỉ kèm cx).
+    can_switch: bool,
 }
 
 #[tauri::command]
 fn get_backend() -> BackendInfo {
-    BackendInfo { current: backend(), cx_available: cx_wine().is_some() }
+    let cx = cx_wine().is_some();
+    BackendInfo { current: backend(), cx_available: cx, can_switch: cx && staging_wine().is_some() }
 }
 
 /// Đổi bộ chạy. Chỉ đổi khi không còn chương trình Windows nào chạy (hai bộ dùng hai ổ C: ảo
@@ -176,11 +163,14 @@ fn set_backend(name: String) -> Result<BackendInfo, String> {
     if name == "cx" && cx_wine().is_none() {
         return Err("Chưa build Wine CrossOver (scripts/build-wine-cx.sh).".into());
     }
+    if name == "staging" && staging_wine().is_none() {
+        return Err("Chưa cài Wine Staging (scripts/setup-wine.sh).".into());
+    }
     let running = dock::user_programs();
     if !running.is_empty() {
         return Err(format!("Hãy đóng các chương trình Windows trước: {}", running.join(", ")));
     }
-    std::fs::write(repo_root().join("runtime/backend"), &name).map_err(|e| e.to_string())?;
+    std::fs::write(paths::runtime_dir().join("backend"), &name).map_err(|e| e.to_string())?;
     dlog::info("backend", &format!("đổi bộ chạy sang {name} (ổ C: ảo {})", prefix_dir().display()));
     // Ổ C: ảo của bộ mới cũng không được thấy cả ổ cứng Mac, và không mở hộp thoại crash.
     std::thread::spawn(|| {
@@ -197,7 +187,7 @@ fn app_status() -> AppStatus {
     AppStatus {
         wine_installed: wine_bin().is_some(),
         prefix_ready: prefix_dir().join("system.reg").exists(),
-        root: repo_root().display().to_string(),
+        root: paths::data_dir().display().to_string(),
     }
 }
 
@@ -244,7 +234,7 @@ fn list_apps() -> Vec<AppEntry> {
         .collect();
 
     // Đọc catalog app miễn phí.
-    let cat = repo_root().join("apps/catalog.tsv");
+    let cat = paths::resources().join("apps/catalog.tsv");
     if let Ok(txt) = std::fs::read_to_string(&cat) {
         for line in txt.lines() {
             let line = line.trim_end();
@@ -405,7 +395,7 @@ fn start_app(app: tauri::AppHandle, name: &str, target: &str, args: &[String], d
     let notify: apprun::Notify = std::sync::Arc::new(move |r: &apprun::Run| {
         let _ = app.emit("app-run", r);
     });
-    apprun::launch(notify, &script("run-desktop.sh"), &wine, &repo_root(), name, target, args, &[], has_window, diag)
+    apprun::launch(notify, &script("run-desktop.sh"), &wine, &paths::data_dir(), name, target, args, &[], has_window, diag)
 }
 
 /// Xuất báo cáo lỗi (zip trong ~/Downloads) rồi chỉ ra nó trong Finder. run_id: chỉ lần chạy đó.
@@ -746,7 +736,7 @@ fn tail_log(name: String) -> String {
     let p: PathBuf = if Path::new(&name).is_absolute() {
         PathBuf::from(&name)
     } else {
-        repo_root().join("log").join(&name)
+        paths::script_log_dir().join(&name)
     };
     std::fs::read_to_string(&p).unwrap_or_default()
 }
@@ -797,6 +787,8 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 }
 
 fn main() {
+    // Trước mọi luồng: cho script và tiến trình con biết các thư mục của DBox (paths.rs).
+    paths::export_for_scripts(cx_wine().as_deref());
     // Chế độ dòng lệnh: bộ thử độ tương thích (không mở giao diện).
     if let Some((list, out)) = compat::args() {
         let Some(wine) = wine_bin() else {
@@ -805,7 +797,7 @@ fn main() {
         };
         apprun::set_dx11_supported(backend() == "cx");
         eprintln!("Bộ chạy: {} ({})", backend(), wine.display());
-        let code = compat::run(&list, out.as_deref(), &repo_root(), &wine, &prefix_dir(), &script("run-desktop.sh"));
+        let code = compat::run(&list, out.as_deref(), &paths::data_dir(), &wine, &prefix_dir(), &script("run-desktop.sh"));
         std::process::exit(code);
     }
     tauri::Builder::default()

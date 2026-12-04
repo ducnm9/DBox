@@ -81,7 +81,7 @@ async function renderBackend() {
   $("#backend-label").textContent = "Bộ chạy: " + BACKEND_NAME[b.current];
   const btn = $("#btn-backend");
   const other = b.current === "cx" ? "staging" : "cx";
-  btn.classList.toggle("hidden", !b.cx_available);
+  btn.classList.toggle("hidden", !b.can_switch);
   btn.textContent = "Đổi sang " + (other === "cx" ? "CrossOver" : "Wine Staging");
   btn.onclick = async () => {
     try {
