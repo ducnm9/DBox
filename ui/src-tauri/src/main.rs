@@ -6,6 +6,7 @@ mod apprun;
 mod compat;
 mod dlog;
 mod dock;
+mod fs_browse;
 mod importer;
 mod lnk;
 mod orphan;
@@ -272,7 +273,7 @@ struct AppEntry {
 const BUILTINS: &[(&str, &str)] = &[
     ("Notepad", "notepad"),
     ("WordPad", "wordpad"),
-    ("File Manager", "winefile"),
+    ("Trình quản lý file Wine (nâng cao)", "winefile"),
     ("Control Panel", "control"),
     // wineconsole mở cmd trong cửa sổ riêng; "cmd" trần chạy ngầm (đầu ra vào file log).
     ("Command Prompt", "wineconsole"),
@@ -558,6 +559,11 @@ fn open_app(
     args: Option<Vec<String>>,
     loose: Option<bool>,
 ) -> Result<u64, String> {
+    // Thả thư mục / mở thư mục: không chạy Wine, báo giao diện mở File Manager trong app.
+    if target == "filemanager" {
+        fs_browse::open_in_manager(&app, args.as_ref().and_then(|a| a.first()).map(|s| s.as_str()));
+        return Ok(0);
+    }
     let name = name.unwrap_or_else(|| target.clone());
     let args = args.unwrap_or_default();
     start_app(app, &name, &target, &args, diag.as_deref(), loose.unwrap_or(false)).map_err(|e| {
@@ -1133,6 +1139,10 @@ fn main() {
             open_desktop,
             open_app,
             open_c_drive,
+            fs_browse::list_dir,
+            fs_browse::fm_info,
+            fs_browse::open_path,
+            fs_browse::reveal_in_finder,
         ])
         .build(tauri::generate_context!())
         .expect("Lỗi khởi chạy DBox")

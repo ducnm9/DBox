@@ -323,9 +323,9 @@ fn run_exe(p: &Path, loose: bool) -> Launch {
     Launch { name: stem_of(p), target: p.display().to_string(), args: vec![], loose }
 }
 
-/// Mở một thư mục trong ổ C: ảo bằng trình quản lý file của Wine.
+/// Mở một thư mục trong ổ C: ảo bằng File Manager của DBox (open_app target "filemanager").
 fn open_folder(prefix: &Path, p: &Path) -> Option<Launch> {
-    Some(Launch { name: format!("Thư mục {}", stem_of(p)), target: "winefile".into(), args: vec![to_windows(prefix, p)?], loose: false })
+    Some(Launch { name: format!("Thư mục {}", stem_of(p)), target: "filemanager".into(), args: vec![to_windows(prefix, p)?], loose: false })
 }
 
 /// Sau khi chép/giải nén một thư mục: chạy file cài, hoặc .exe duy nhất, không thì mở thư mục.
@@ -405,7 +405,7 @@ pub fn import(prefix: &Path, src: &Path) -> Result<Imported, String> {
 /// Mở một shortcut: đọc .lnk để chạy thẳng file .exe đích (theo dõi được đúng tiến trình, thêm
 /// được tham số tương thích). Không đọc được thì nhờ start.exe mở (loose: chương trình thật chạy
 /// ở tiến trình khác).
-fn lnk_launch(prefix: &Path, p: &Path) -> Option<Launch> {
+pub(crate) fn lnk_launch(prefix: &Path, p: &Path) -> Option<Launch> {
     if let Some(l) = crate::lnk::read(p) {
         if let Some(exe) = from_windows(prefix, &l.target).filter(|e| e.is_file() && ext_of(e) == "exe") {
             return Some(Launch { name: stem_of(p), target: exe.display().to_string(), args: crate::lnk::split_args(&l.args), loose: true });
