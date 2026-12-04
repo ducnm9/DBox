@@ -15,3 +15,6 @@
 /ui/src-tauri/target/
 /ui/app-icon.png
 /ui/src-tauri/gen/
+
+# Chương trình thử biên dịch ra (tests/*/build.sh)
+/tests/**/*.exe

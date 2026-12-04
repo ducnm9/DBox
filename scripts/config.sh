@@ -23,7 +23,10 @@ LOG_DIR="${LOG_DIR:-$ROOT_DIR/log}"
 DIST_DIR="${DIST_DIR:-$ROOT_DIR/dist}"            # nơi xuất .app
 
 export WINEPREFIX
-export WINEDEBUG="${WINEDEBUG:-err-all,fixme-all}"
+# Mặc định: GIỮ log lỗi (err) để còn chẩn đoán; tắt fixme (rất nhiều, ít giá trị).
+export WINEDEBUG="${WINEDEBUG:-err+all,fixme-all}"
+# MoltenVK mặc định in ~150 dòng thông tin mỗi lần mở app; chỉ giữ lỗi.
+export MVK_CONFIG_LOG_LEVEL="${MVK_CONFIG_LOG_LEVEL:-1}"
 
 # ---- Helpers ---------------------------------------------------------------
 log()  { printf '\033[1;36m[%s]\033[0m %s\n' "$APP_NAME" "$*"; }

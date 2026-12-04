@@ -1,0 +1,3 @@
+LIBRARY dbox_khong_co.dll
+EXPORTS
+  ham_khong_co

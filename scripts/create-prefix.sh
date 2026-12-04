@@ -33,6 +33,12 @@ EOF
 }
 set_win_version "$WIN_VERSION"
 
+# Khi app crash, Wine gọi winedbg; mặc định winedbg mở hộp thoại và CHỜ người dùng bấm.
+# Ở chế độ rootless hộp thoại đó không hiện ra đâu cả, nên app crash trông như bị treo mãi.
+# Tắt hộp thoại: winedbg ghi lỗi rồi kết thúc, app thoát và DBox báo được là đã crash.
+WINEDEBUG=-all "$WINE" reg add 'HKCU\Software\Wine\WineDbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f \
+  2>>"$LOG_DIR/prefix.log" >/dev/null || true
+
 # CHẾ ĐỘ ROOTLESS: KHÔNG bật virtual desktop (desktop ảo Wine không vẽ được nền
 # trên macOS mới). Mỗi app Windows mở thành một cửa sổ Mac riêng.
 # Nếu lỡ có cấu hình desktop cũ thì gỡ đi.

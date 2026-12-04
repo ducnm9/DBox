@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Quyền cho cửa sổ chính DBox: lõi Tauri (gồm nghe sự kiện từ Rust).",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

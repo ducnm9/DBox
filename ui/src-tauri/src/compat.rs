@@ -1,0 +1,188 @@
+// Bộ thử độ tương thích (chế độ dòng lệnh, không mở giao diện):
+//
+//   dbox --compat tests/compat/apps.tsv [--out ket-qua.jsonl]
+//
+// Mỗi dòng của file .tsv:  tên <TAB> lệnh hoặc đường dẫn .exe <TAB> tham số <TAB> số giây chạy
+// (đường dẫn tương đối tính từ thư mục gốc repo; dòng bắt đầu bằng # bị bỏ qua).
+//
+// Mỗi app: mở bằng đúng cơ chế DBox dùng (apprun: log, tìm lỗi, theo dõi), chờ đến khi app
+// thoát hoặc đã có cửa sổ đủ số giây, đóng app, ghi một dòng JSON kết quả, rồi sang app sau.
+// Cuối cùng in bảng tóm tắt. Mã thoát của lệnh: số app không đạt.
+use std::collections::HashSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+use crate::apprun::{self, HasWindow, Notify, State};
+
+#[derive(Serialize)]
+struct Result_ {
+    name: String,
+    target: String,
+    /// đạt | lỗi
+    verdict: String,
+    state: State,
+    exit_code: Option<i32>,
+    window_secs: Option<f32>,
+    seconds: u64,
+    arch: Option<String>,
+    graphics: Vec<String>,
+    findings: Vec<apprun::Finding>,
+    log: String,
+}
+
+struct Row {
+    name: String,
+    target: String,
+    args: Vec<String>,
+    secs: u64,
+}
+
+fn parse(text: &str, root: &Path) -> Vec<Row> {
+    text.lines()
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .filter_map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            let name = c.first()?.trim().to_string();
+            let mut target = c.get(1)?.trim().to_string();
+            // Đường dẫn tương đối tới file .exe: tính từ gốc repo.
+            if target.contains('/') && !target.starts_with('/') {
+                target = root.join(&target).display().to_string();
+            }
+            let args = c.get(2).map(|a| a.split_whitespace().map(String::from).collect()).unwrap_or_default();
+            let secs = c.get(3).and_then(|s| s.trim().parse().ok()).unwrap_or(8);
+            Some(Row { name, target, args, secs })
+        })
+        .collect()
+}
+
+/// Tên file .exe của một lệnh (giống cách apprun nhận cửa sổ).
+fn exe_of(target: &str) -> String {
+    let f = Path::new(target).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    if f.to_ascii_lowercase().ends_with(".exe") { f } else { format!("{f}.exe") }
+}
+
+/// Đóng app: nhờ nó tự đóng (WM_CLOSE), chờ một chút, rồi tắt hẳn những gì còn lại
+/// (gồm cả tiến trình phụ hiển thị cửa sổ, vd conhost.exe của wineconsole).
+fn close(wine: &Path, prefix: &Path, exe: &str, pid: i32, before: &HashSet<i32>) {
+    let names = apprun::window_exe_names(exe);
+    let mut c = Command::new(wine);
+    c.arg("taskkill").env("WINEPREFIX", prefix).env("WINEDEBUG", "-all");
+    for n in &names {
+        c.args(["/im", n]);
+    }
+    let _ = c.output();
+    std::thread::sleep(Duration::from_secs(2));
+    let mut left: Vec<i32> = crate::dock::wine_procs()
+        .into_iter()
+        .filter(|p| !before.contains(&p.pid) && names.contains(&p.exe.to_ascii_lowercase()))
+        .map(|p| p.pid)
+        .collect();
+    left.push(pid);
+    for p in left {
+        let _ = Command::new("kill").args(["-9", &p.to_string()]).output();
+    }
+}
+
+pub fn run(list: &Path, out: Option<&Path>, root: &Path, wine: &Path, prefix: &Path, run_desktop: &Path) -> i32 {
+    let text = match std::fs::read_to_string(list) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("Không đọc được {}: {e}", list.display());
+            return 1;
+        }
+    };
+    let rows = parse(&text, root);
+    let mut outf = out.and_then(|p| std::fs::File::create(p).ok());
+    let notify: Notify = Arc::new(|_r| {});
+    let mut results = vec![];
+    eprintln!("Thử {} app (log: {})", rows.len(), apprun::logs_dir().display());
+
+    for row in &rows {
+        let exe = exe_of(&row.target);
+        let before: HashSet<i32> = crate::dock::wine_procs().into_iter().map(|p| p.pid).collect();
+        let before_w = before.clone();
+        let names = apprun::window_exe_names(&exe);
+        // Có cửa sổ: cửa sổ đang hiện thuộc pid của app, hoặc của tiến trình MỚI cùng tên .exe.
+        let has_window: HasWindow = Arc::new(move |pid, _| {
+            let procs = crate::dock::wine_procs();
+            crate::dock::visible_windows().iter().any(|(wp, _, _)| {
+                *wp == pid
+                    || (!before_w.contains(wp)
+                        && procs.iter().any(|p| p.pid == *wp && names.contains(&p.exe.to_ascii_lowercase())))
+            })
+        });
+        eprint!("  {:<24} ", row.name);
+        let id = match apprun::launch(notify.clone(), run_desktop, wine, root, &row.name, &row.target, &row.args, &[], has_window, None) {
+            Ok(id) => id,
+            Err(e) => {
+                eprintln!("không mở được: {e}");
+                continue;
+            }
+        };
+        let t0 = Instant::now();
+        let limit = Duration::from_secs(row.secs.max(5) + 40);
+        let final_state = |s: &State| matches!(s, State::Exited | State::Crashed | State::Failed);
+        let r = loop {
+            let r = apprun::get(id).expect("lần chạy vừa tạo");
+            let enough = r.window_secs.map(|w| t0.elapsed().as_secs_f32() >= w + row.secs as f32).unwrap_or(false);
+            if final_state(&r.state) || enough || r.state == State::NoWindow || t0.elapsed() > limit {
+                break r;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        };
+        let still_running = !final_state(&r.state);
+        if still_running {
+            apprun::mark_closing(id);
+            close(wine, prefix, &exe, r.pid, &before);
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let r = apprun::get(id).unwrap_or(r);
+        // Đạt: có cửa sổ và không có lỗi nghiêm trọng (crash/thiếu DLL/hàm), hoặc thoát mã 0.
+        let serious = r.findings.iter().any(|f| !matches!(f.kind.as_str(), "arch32" | "dx11" | "wine_diag"));
+        let ok = (r.window_secs.is_some() || (r.state == State::Exited && r.exit_code == Some(0))) && !serious
+            && !matches!(r.state, State::Crashed | State::Failed);
+        let res = Result_ {
+            name: row.name.clone(),
+            target: row.target.clone(),
+            verdict: if ok { "đạt".into() } else { "lỗi".into() },
+            state: if still_running && r.state == State::Running { State::Running } else { r.state.clone() },
+            exit_code: r.exit_code,
+            window_secs: r.window_secs,
+            seconds: t0.elapsed().as_secs(),
+            arch: r.exe_info.as_ref().map(|i| i.arch.clone()),
+            graphics: r.exe_info.as_ref().map(|i| i.graphics.clone()).unwrap_or_default(),
+            findings: r.findings.clone(),
+            log: r.log_path.clone(),
+        };
+        let kinds: Vec<&str> = res.findings.iter().map(|f| f.kind.as_str()).collect();
+        eprintln!(
+            "{:<4} {:<10} cửa sổ {:<7} mã {:<5} {:?}",
+            res.verdict,
+            format!("{:?}", res.state),
+            res.window_secs.map(|w| format!("{w:.1}s")).unwrap_or_else(|| "-".into()),
+            res.exit_code.map(|c| c.to_string()).unwrap_or_else(|| "-".into()),
+            kinds
+        );
+        if let Some(f) = outf.as_mut() {
+            let _ = writeln!(f, "{}", serde_json::to_string(&res).unwrap_or_default());
+        }
+        results.push(res);
+    }
+    let bad = results.iter().filter(|r| r.verdict != "đạt").count();
+    eprintln!("Kết quả: {} đạt, {} lỗi / {} app", results.len() - bad, bad, results.len());
+    bad as i32
+}
+
+/// Đọc tham số dòng lệnh: Some((file danh sách, file kết quả)) nếu có --compat.
+pub fn args() -> Option<(PathBuf, Option<PathBuf>)> {
+    let a: Vec<String> = std::env::args().collect();
+    let i = a.iter().position(|x| x == "--compat")?;
+    let list = PathBuf::from(a.get(i + 1)?);
+    let out = a.iter().position(|x| x == "--out").and_then(|j| a.get(j + 1)).map(PathBuf::from);
+    Some((list, out))
+}

@@ -1,9 +1,21 @@
 // DBox - lớp Rust nối UI với các script engine (scripts/*.sh).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// DBox chỉ chạy trên macOS (Wine driver Cocoa + Accessibility API).
+mod apprun;
+mod compat;
+mod dlog;
+mod dock;
+mod orphan;
+mod report;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 use serde::Serialize;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 /// Tìm thư mục gốc repo (chứa scripts/config.sh).
 fn repo_root() -> PathBuf {
@@ -135,7 +147,8 @@ const BUILTINS: &[(&str, &str)] = &[
     ("WordPad", "wordpad"),
     ("File Manager", "winefile"),
     ("Control Panel", "control"),
-    ("Command Prompt", "cmd"),
+    // wineconsole mở cmd trong cửa sổ riêng; "cmd" trần chạy ngầm (đầu ra vào file log).
+    ("Command Prompt", "wineconsole"),
     ("Task Manager", "taskmgr"),
     ("Registry", "regedit"),
 ];
@@ -167,8 +180,11 @@ fn list_apps() -> Vec<AppEntry> {
             }
             let key = cols[0].trim();
             let name = cols[1].trim();
+            // Chỉ coi là đã cài khi tìm thấy file .exe trong ổ C:. (Có file cài trong dl/
+            // không có nghĩa là đã cài: trước đây icon hiện như đã cài nhưng bấm vào lại
+            // mở File Manager vì không có gì để chạy.)
             let launch = catalog_launch(key).unwrap_or_default();
-            let installed = !launch.is_empty() || app_installed_marker(key);
+            let installed = !launch.is_empty();
             v.push(AppEntry {
                 key: key.to_string(),
                 name: name.to_string(),
@@ -206,27 +222,19 @@ fn catalog_launch(key: &str) -> Option<String> {
         .map(|p| p.display().to_string())
 }
 
-/// Đoán app catalog đã cài chưa (có file tải trong dl/ hoặc thư mục trong C:).
-fn app_installed_marker(key: &str) -> bool {
-    let root = repo_root();
-    let dl_exe = root.join("dl").join(format!("{}.exe", key));
-    let dl_zip = root.join("dl").join(format!("{}.zip", key));
-    let c_dir = prefix_dir().join("drive_c").join(key);
-    dl_exe.exists() || dl_zip.exists() || c_dir.exists()
-}
-
 #[tauri::command]
 fn setup_wine() -> Result<(), String> {
     spawn_script("setup-wine.sh", &[])
 }
 
 #[tauri::command]
-fn create_prefix() -> Result<String, String> {
+async fn create_prefix() -> Result<String, String> {
     run_script("create-prefix.sh", &[])
 }
 
 #[tauri::command]
-fn provision(key: String) -> Result<String, String> {
+// async: chạy ngoài luồng chính, để cài app (có thể mất cả phút) không làm đứng giao diện.
+async fn provision(key: String) -> Result<String, String> {
     if key == "default" {
         run_script("provision-apps.sh", &[])
     } else {
@@ -240,9 +248,236 @@ fn open_desktop() -> Result<(), String> {
 }
 
 #[tauri::command]
-fn open_app(target: String) -> Result<(), String> {
-    // target là lệnh built-in (vd "notepad") hoặc đường dẫn .exe.
-    spawn_script("run-desktop.sh", &[target.as_str()])
+fn open_app(app: tauri::AppHandle, target: String, name: Option<String>, diag: Option<String>) -> Result<u64, String> {
+    let name = name.unwrap_or_else(|| target.clone());
+    start_app(app, &name, &target, &[], diag.as_deref()).map_err(|e| {
+        dlog::error("open_app", &format!("không mở được '{name}' ({target}): {e}"));
+        e
+    })
+}
+
+/// Mở app và theo dõi nó (log, lỗi, cửa sổ). target: lệnh có sẵn của Wine hoặc đường dẫn .exe.
+fn start_app(app: tauri::AppHandle, name: &str, target: &str, args: &[String], diag: Option<&str>) -> Result<u64, String> {
+    if target.trim().is_empty() {
+        return Err("App này chưa được cài.".into());
+    }
+    let wine = wine_bin().ok_or("Chưa cài Wine.")?;
+    // Có cửa sổ khi taskbar (dock.rs) thấy cửa sổ cùng pid, hoặc cùng tên file .exe
+    // (launcher thường mở game ở tiến trình con; lệnh có sẵn chạy qua start.exe). Chỉ tính
+    // cửa sổ của tiến trình MỚI: một bản khác của cùng app có thể đang mở sẵn.
+    let before: std::collections::HashSet<i32> = dock::tasks().iter().map(|t| t.pid()).collect();
+    let has_window: apprun::HasWindow = std::sync::Arc::new(move |pid, exe| {
+        let names = apprun::window_exe_names(exe);
+        dock::tasks().iter().any(|t| {
+            t.pid() == pid || (!before.contains(&t.pid()) && names.contains(&t.exe().to_ascii_lowercase()))
+        })
+    });
+    let notify: apprun::Notify = std::sync::Arc::new(move |r: &apprun::Run| {
+        let _ = app.emit("app-run", r);
+    });
+    apprun::launch(notify, &script("run-desktop.sh"), &wine, &repo_root(), name, target, args, &[], has_window, diag)
+}
+
+/// Xuất báo cáo lỗi (zip trong ~/Downloads) rồi chỉ ra nó trong Finder. run_id: chỉ lần chạy đó.
+#[tauri::command]
+async fn export_report(run_id: Option<u64>) -> Result<String, String> {
+    let wine = wine_bin();
+    let out = report::export(&prefix_dir(), wine.as_deref(), run_id).map_err(|e| {
+        dlog::error("report", &e);
+        e
+    })?;
+    let _ = Command::new("open").arg("-R").arg(&out).spawn();
+    Ok(out.display().to_string())
+}
+
+/// Giao diện web ghi vào log của DBox (lỗi JavaScript, sự kiện quan trọng).
+#[tauri::command]
+fn ui_log(level: String, msg: String) {
+    let msg: String = msg.chars().take(2000).collect();
+    dlog::log(dlog::Level::parse(&level), "ui", &msg);
+}
+
+fn wine_proc_list() -> Vec<(i32, String)> {
+    dock::wine_procs().into_iter().filter(|p| !p.exe.is_empty()).map(|p| (p.pid, p.exe)).collect()
+}
+
+/// Tắt các tiến trình Wine mồ côi (đã mất wineserver, không còn phản hồi).
+#[tauri::command]
+fn kill_orphans(pids: Vec<i32>) -> usize {
+    let n = orphan::kill_all(&prefix_dir(), &wine_proc_list(), &pids);
+    dlog::warn("orphan", &format!("đã tắt {n} tiến trình mồ côi {pids:?}"));
+    n
+}
+
+/// Mỗi 10 giây: tìm tiến trình Wine mồ côi, báo UI (sự kiện "wine-orphans") khi danh sách đổi.
+fn watch_orphans(app: tauri::AppHandle) {
+    let mut last: Vec<orphan::Orphan> = vec![];
+    loop {
+        std::thread::sleep(Duration::from_secs(10));
+        let now = orphan::find(&prefix_dir(), &wine_proc_list());
+        if now != last {
+            if !now.is_empty() {
+                let names: Vec<String> = now.iter().map(|o| format!("{} (pid {})", o.exe, o.pid)).collect();
+                dlog::warn("orphan", &format!("wineserver không chạy nhưng còn tiến trình: {}", names.join(", ")));
+            }
+            let _ = app.emit("wine-orphans", &now);
+            last = now;
+        }
+    }
+}
+
+/// Các lần chạy app gần đây (mới nhất trước), kèm lỗi phát hiện được.
+#[tauri::command]
+fn recent_runs() -> Vec<apprun::Run> {
+    apprun::recent()
+}
+
+/// Mở file log của một lần chạy (chỉ cho phép file trong thư mục log của DBox).
+#[tauri::command]
+fn open_log(path: String) -> Result<(), String> {
+    let dir = apprun::logs_dir();
+    let p = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
+    let d = std::fs::canonicalize(&dir).map_err(|e| e.to_string())?;
+    if !p.starts_with(&d) {
+        return Err("Đường dẫn không nằm trong thư mục log của DBox.".into());
+    }
+    Command::new("open").args(["-a", "Console"]).arg(&p).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Tắt hộp thoại crash của winedbg trong ổ C: ảo (nếu chưa tắt). Khi bật, app crash sẽ treo
+/// mãi chờ một hộp thoại không hiện ra ở chế độ rootless. Chạy nền lúc DBox khởi động.
+fn ensure_crash_config() {
+    let user_reg = prefix_dir().join("user.reg");
+    let txt = std::fs::read_to_string(&user_reg).unwrap_or_default();
+    if txt.contains("\"ShowCrashDialog\"=dword:00000000") {
+        return;
+    }
+    if let Some(mut c) = wine_cmd("wine") {
+        let _ = c
+            .args(["reg", "add", "HKCU\\Software\\Wine\\WineDbg", "/v", "ShowCrashDialog", "/t", "REG_DWORD", "/d", "0", "/f"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+/// Đã có quyền Accessibility (để gắn cửa sổ Wine vào DBox) chưa.
+/// prompt=true: hiện hộp thoại xin quyền của hệ thống.
+#[tauri::command]
+fn dock_trusted(prompt: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        return dock::trusted(prompt);
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = prompt;
+        true
+    }
+}
+
+/// UI báo đang mở/đóng lớp phủ (Start menu, hộp thoại...).
+#[tauri::command]
+fn set_overlay(open: bool) {
+    dock::set_overlay(open);
+}
+
+/// UI báo chiều cao thật của vùng desktop và taskbar (điểm).
+#[tauri::command]
+fn set_viewport(view_h: f64, taskbar_h: f64) {
+    dock::set_viewport(view_h, taskbar_h);
+}
+
+/// Danh sách cửa sổ Wine hiện có (taskbar gọi khi vừa mở; sau đó nghe sự kiện "wine-windows").
+#[tauri::command]
+fn wine_windows() -> Vec<dock::Task> {
+    dock::tasks()
+}
+
+/// Bấm vào taskbar: đưa cửa sổ đó lên trước.
+#[tauri::command]
+fn focus_window(pid: i32, title: String) {
+    dock::focus(pid, &title);
+}
+
+/// Chương trình Windows còn đang chạy (cho hộp thoại thoát).
+#[tauri::command]
+fn running_programs() -> Vec<String> {
+    dock::user_programs()
+}
+
+/// Đã đồng ý thoát: lần đóng cửa sổ / Cmd+Q tiếp theo không hỏi lại nữa.
+static QUIT_OK: AtomicBool = AtomicBool::new(false);
+
+fn wine_cmd(bin: &str) -> Option<Command> {
+    let dir = wine_bin()?.parent()?.to_path_buf();
+    let mut c = Command::new(dir.join(bin));
+    c.env("WINEPREFIX", prefix_dir()).env("WINEDEBUG", "-all");
+    Some(c)
+}
+
+/// Tắt hẳn mọi tiến trình Wine của ổ C: này.
+fn kill_wine() {
+    if let Some(mut c) = wine_cmd("wineserver") {
+        let _ = c.arg("-k").status();
+    }
+}
+
+/// Thoát DBox cùng các chương trình Windows.
+/// force=false: gửi WM_CLOSE tới cửa sổ của từng chương trình (`taskkill` không /f), giống
+///   người dùng bấm nút X: chương trình tự hỏi lưu file nếu cần, rồi tự đóng. Chờ tối đa
+///   8 giây; nếu vẫn còn chương trình (vd đang hỏi lưu) thì trả về danh sách và KHÔNG
+///   thoát. UI theo dõi tiếp và thoát khi hết chương trình.
+///   (Không dùng `wineboot -e`: nó hiện hộp thoại "Waiting for Program" của Wine đè lên
+///   câu hỏi lưu file sau 5 giây, và tắt nó giữa chừng thì chương trình không đóng được.)
+/// force=true: tắt ngay mọi tiến trình Wine rồi thoát.
+#[tauri::command]
+async fn quit_all(app: tauri::AppHandle, force: bool) -> Result<Vec<String>, String> {
+    dlog::info("quit", &format!("thoát DBox (force={force}), đang chạy: {:?}", dock::user_programs()));
+    apprun::mark_all_closing();
+    if !force {
+        let exes = dock::user_exes();
+        if !exes.is_empty() {
+            if let Some(mut c) = wine_cmd("wine") {
+                c.arg("taskkill");
+                for e in &exes {
+                    c.args(["/im", e]);
+                }
+                let _ = c.stdout(Stdio::null()).stderr(Stdio::null()).status();
+            }
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while Instant::now() < deadline && !dock::user_programs().is_empty() {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        }
+        let left = dock::user_programs();
+        if !left.is_empty() {
+            return Ok(left);
+        }
+    }
+    kill_wine();
+    QUIT_OK.store(true, Ordering::SeqCst);
+    app.exit(0);
+    Ok(vec![])
+}
+
+
+/// Có chương trình Windows đang chạy và người dùng chưa đồng ý thoát:
+/// chặn lại và hỏi qua UI (sự kiện "quit-requested").
+fn should_block_quit(app: &tauri::AppHandle) -> bool {
+    if QUIT_OK.load(Ordering::SeqCst) {
+        return false;
+    }
+    let progs = dock::user_programs();
+    if progs.is_empty() {
+        return false;
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+    let _ = app.emit("quit-requested", progs);
+    true
 }
 
 #[tauri::command]
@@ -266,9 +501,113 @@ fn tail_log(name: String) -> String {
     std::fs::read_to_string(&p).unwrap_or_default()
 }
 
+/// Menu macOS của DBox. Mục Quit mặc định của Tauri tắt app ngay (không qua
+/// ExitRequested), nên dùng mục Quit riêng để hỏi trước khi đóng chương trình Windows.
+fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let quit = MenuItem::with_id(app, "quit", "Thoát DBox", true, Some("CmdOrCtrl+Q"))?;
+    let app_menu = Submenu::with_items(
+        app,
+        "DBox",
+        true,
+        &[
+            &PredefinedMenuItem::about(app, Some("Giới thiệu DBox"), None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, Some("Ẩn DBox"))?,
+            &PredefinedMenuItem::hide_others(app, Some("Ẩn các app khác"))?,
+            &PredefinedMenuItem::show_all(app, Some("Hiện tất cả"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ],
+    )?;
+    // Cần menu Edit để Cmd+C / Cmd+V hoạt động trong giao diện web.
+    let edit = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
+    let window = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::maximize(app, None)?,
+        ],
+    )?;
+    Menu::with_items(app, &[&app_menu, &edit, &window])
+}
+
 fn main() {
+    // Chế độ dòng lệnh: bộ thử độ tương thích (không mở giao diện).
+    if let Some((list, out)) = compat::args() {
+        let Some(wine) = wine_bin() else {
+            eprintln!("Chưa cài Wine.");
+            std::process::exit(2);
+        };
+        let code = compat::run(&list, out.as_deref(), &repo_root(), &wine, &prefix_dir(), &script("run-desktop.sh"));
+        std::process::exit(code);
+    }
     tauri::Builder::default()
+        .menu(build_menu)
+        .on_menu_event(|app, event| {
+            if event.id() == "quit" && !should_block_quit(app) {
+                app.exit(0);
+            }
+        })
+        .setup(|_app| {
+            dock::start(_app.handle().clone());
+            dlog::info("dbox", &format!("khởi động DBox {} (ổ C: ảo {})", env!("CARGO_PKG_VERSION"), prefix_dir().display()));
+            std::thread::spawn(ensure_crash_config);
+            let h = _app.handle().clone();
+            std::thread::spawn(move || watch_orphans(h));
+            // Chỉ bản dev: DBOX_AUTORUN="tên|exe|tham số;tên|exe|tham số" tự mở app khi khởi
+            // động, để kiểm thử luồng báo lỗi mà không cần thao tác chuột.
+            #[cfg(debug_assertions)]
+            if let Ok(spec) = std::env::var("DBOX_AUTORUN") {
+                let h = _app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(4));
+                    for item in spec.split(';').filter(|x| !x.trim().is_empty()) {
+                        let mut p = item.splitn(3, '|');
+                        let (n, exe) = (p.next().unwrap_or("app"), p.next().unwrap_or(""));
+                        let args: Vec<String> = p.next().unwrap_or("").split_whitespace().map(String::from).collect();
+                        let _ = start_app(h.clone(), n, exe, &args, None);
+                        std::thread::sleep(Duration::from_millis(500));
+                    }
+                });
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Nút đỏ đóng cửa sổ DBox.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if should_block_quit(window.app_handle()) {
+                    api.prevent_close();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            wine_windows,
+            recent_runs,
+            open_log,
+            export_report,
+            ui_log,
+            kill_orphans,
+            set_viewport,
+            set_overlay,
+            focus_window,
+            running_programs,
+            quit_all,
+            dock_trusted,
             app_status,
             list_apps,
             setup_wine,
@@ -279,6 +618,18 @@ fn main() {
             open_c_drive,
             tail_log
         ])
-        .run(tauri::generate_context!())
-        .expect("Lỗi khởi chạy DBox");
+        .build(tauri::generate_context!())
+        .expect("Lỗi khởi chạy DBox")
+        .run(|app, event| match event {
+            // Thoát do hệ thống yêu cầu (vd đóng cửa sổ cuối cùng). code = Some(..) là do
+            // chính DBox gọi app.exit() sau khi đã hỏi, nên không chặn lại.
+            RunEvent::ExitRequested { code: None, api, .. } => {
+                if should_block_quit(app) {
+                    api.prevent_exit();
+                }
+            }
+            // Không để Wine chạy ngầm sau khi DBox đã thoát.
+            RunEvent::Exit => kill_wine(),
+            _ => {}
+        });
 }

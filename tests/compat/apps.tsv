@@ -1,0 +1,20 @@
+# Danh sách thử độ tương thích: tên<TAB>lệnh hoặc .exe<TAB>tham số<TAB>số giây chạy sau khi có cửa sổ
+# Chạy: ui/src-tauri/target/debug/dbox --compat tests/compat/apps.tsv --out /tmp/compat.jsonl
+#
+# App có sẵn của Wine
+Notepad	notepad		3
+Minesweeper	winemine		3
+Registry	regedit		3
+File Manager	winefile		3
+Command Prompt	wineconsole		3
+# App đã cài trong ổ C: ảo
+Unikey	runtime/prefix/drive_c/unikey/UniKeyNT.exe		3
+# Firefox: bỏ comment khi không có Firefox khác đang chạy (hồ sơ bị khoá sẽ làm sai kết quả)
+#Firefox	runtime/prefix/drive_c/Program Files/Mozilla Firefox/firefox.exe		8
+# DirectX (tests/dx/build.sh)
+D3D9 64-bit	tests/dx/dxtest.exe	d3d9 --seconds 4 --tris 5000 --log Z:\tmp\compat-d3d9.log	3
+D3D9 32-bit	tests/dx/dxtest32.exe	d3d9 --seconds 4 --tris 2000 --log Z:\tmp\compat-d3d9-32.log	3
+D3D11 64-bit	tests/dx/dxtest.exe	d3d11 --seconds 4 --log Z:\tmp\compat-d3d11.log	3
+# Lỗi cố ý (tests/crash/build.sh): kết quả mong đợi là "lỗi" với đúng loại lỗi
+Lỗi cố ý: crash	tests/crash/crashtest.exe	segv	3
+Lỗi cố ý: thiếu DLL	tests/crash/missingdll.exe		3

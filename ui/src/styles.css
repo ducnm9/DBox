@@ -80,3 +80,47 @@ html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webk
 .toast { position: absolute; left: 50%; bottom: 62px; transform: translateX(-50%);
   background: rgba(15,23,42,.92); padding: 8px 16px; border-radius: 8px; font-size: 13px; }
 .hidden { display: none !important; }
+
+/* Nút trên taskbar cho từng cửa sổ Windows */
+.task { cursor: default; max-width: 200px; }
+.task span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task:hover { background: rgba(255,255,255,.95); }
+.task.min { opacity: .6; border-bottom-color: transparent; }
+
+/* Thanh "đang chờ chương trình đóng" trên taskbar: luôn thấy được vì cửa sổ Windows
+   được đặt phía trên taskbar. Khi hiện thì thay chỗ các nút cửa sổ. */
+.quitbar { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12px; }
+.quitbar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qbtn { height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid #c3cfe4; background: #fff; cursor: pointer; font-size: 12px; }
+.qbtn--danger { background: #dc2626; color: #fff; border-color: #b91c1c; }
+
+/* Thông báo lỗi của app trên taskbar (luôn thấy được). */
+.notice { display: flex; align-items: center; gap: 6px; max-width: 46%; height: 32px; padding: 0 6px 0 10px;
+  border-radius: 8px; background: #fde8e8; border: 1px solid #f5b5b5; color: #7f1d1d; font-size: 12px; }
+.notice span#notice-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notice-ico { font-size: 14px; }
+.nbtn { height: 24px; padding: 0 8px; border-radius: 5px; border: 1px solid #f5b5b5; background: #fff; color: #7f1d1d;
+  cursor: pointer; font-size: 12px; white-space: nowrap; }
+.nbtn--x { padding: 0 6px; }
+.notice-actions { display: flex; gap: 4px; }
+
+/* Menu chuột phải trên icon */
+.ctxmenu { position: absolute; z-index: 60; min-width: 230px; padding: 5px; border-radius: 8px;
+  background: rgba(240,246,255,.98); color: #1a2740; box-shadow: 0 8px 30px rgba(0,0,0,.35); font-size: 13px; }
+.ctx-item { padding: 6px 10px; border-radius: 5px; cursor: default; }
+.ctx-item:hover { background: rgba(37,99,235,.14); }
+.ctx-sep { height: 1px; margin: 4px 6px; background: rgba(0,0,0,.1); }
+.ctx-head { padding: 4px 10px 2px; font-size: 11px; opacity: .6; }
+
+/* Hộp thoại thoát (kiểu hộp thoại macOS) */
+.modal { position: absolute; inset: 0; background: rgba(10,20,50,.35); display: grid; place-items: center; z-index: 50; }
+.dialog { width: 300px; padding: 20px 18px 16px; border-radius: 14px; color: #1a2740;
+  background: rgba(236,242,252,.97); box-shadow: 0 18px 50px rgba(0,0,0,.45); text-align: center; }
+.dlg-ico { font-size: 40px; }
+.dlg-title { font-weight: 700; margin: 8px 0 6px; }
+.dlg-text { font-size: 12px; line-height: 1.4; white-space: pre-line; }
+.dlg-btns { display: flex; gap: 10px; margin-top: 16px; }
+.dbtn { flex: 1; padding: 6px; border-radius: 7px; border: 1px solid #c3cfe4; background: #fff; cursor: pointer; font-size: 13px; }
+.dbtn--primary { background: #2563eb; color: #fff; border-color: #1d4ed8; }
+.dbtn--danger { background: #dc2626; color: #fff; border-color: #b91c1c; }
+.dbtn:disabled { opacity: .6; cursor: wait; }
