@@ -7,6 +7,7 @@ mod compat;
 mod dlog;
 mod dock;
 mod importer;
+mod importplan;
 mod lnk;
 mod orphan;
 mod paths;
@@ -1109,6 +1110,10 @@ fn main() {
             recent_runs,
             open_log,
             import_drop,
+            importplan::import_plan,
+            importplan::import_execute,
+            importplan::import_cancel,
+            importplan::import_pick,
             get_backend,
             set_backend,
             export_report,
