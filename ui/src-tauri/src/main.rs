@@ -186,6 +186,7 @@ fn set_backend(name: String) -> Result<BackendInfo, String> {
     std::thread::spawn(|| {
         ensure_prefix_isolation();
         ensure_crash_config();
+        ensure_vc_runtime_overrides();
     });
     Ok(get_backend())
 }
@@ -383,6 +384,9 @@ fn start_app(app: tauri::AppHandle, name: &str, target: &str, args: &[String], d
         }
     }
     let args = &args[..];
+    // Game cài xong sau lần quét lúc khởi động (vd Garena tải FC Online) cũng được đặt trước khi
+    // launcher mở nó (bấm PLAY diễn ra sau khi app này mở).
+    std::thread::spawn(ensure_vc_runtime_overrides);
     // Có cửa sổ khi taskbar (dock.rs) thấy cửa sổ cùng pid, hoặc cùng tên file .exe
     // (launcher thường mở game ở tiến trình con; lệnh có sẵn chạy qua start.exe). Chỉ tính
     // cửa sổ của tiến trình MỚI: một bản khác của cùng app có thể đang mở sẵn.
@@ -535,6 +539,39 @@ fn ensure_crash_config() {
             .stderr(Stdio::null())
             .status();
     }
+}
+
+/// Cho các .exe có kèm VC++ runtime thật dùng bản đó thay cho bản builtin của Wine (xem
+/// importer::bundled_vc_runtime). Ghi theo tên exe trong registry nên có tác dụng cả khi exe do
+/// launcher khác mở (Garena mở fclauncher.exe). Chỉ gọi regedit khi có exe chưa được đặt.
+fn ensure_vc_runtime_overrides() {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let found = importer::bundled_vc_runtime(&prefix_dir().join("drive_c"));
+    let reg = std::fs::read_to_string(prefix_dir().join("user.reg")).unwrap_or_default().to_ascii_lowercase();
+    let new: Vec<_> = found
+        .into_iter()
+        .filter(|(exe, _)| !reg.contains(&format!("[software\\\\wine\\\\appdefaults\\\\{exe}\\\\dlloverrides]")))
+        .collect();
+    if new.is_empty() {
+        return;
+    }
+    let file = prefix_dir().join("drive_c/dbox-vcruntime.reg");
+    if std::fs::write(&file, importer::vc_runtime_reg(&new)).is_err() {
+        return;
+    }
+    if let Some(mut c) = wine_cmd("wine") {
+        let ok = c
+            .args(["regedit", "/S", "C:\\dbox-vcruntime.reg"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        let names: Vec<&str> = new.iter().map(|(e, _)| e.as_str()).collect();
+        dlog::info("compat", &format!("dùng VC++ runtime đi kèm app (native) cho {} (ok={ok})", names.join(", ")));
+    }
+    let _ = std::fs::remove_file(&file);
 }
 
 /// Đã có quyền Accessibility (để gắn cửa sổ Wine vào DBox) chưa.
@@ -747,6 +784,7 @@ fn main() {
             std::thread::spawn(|| {
                 ensure_prefix_isolation();
                 ensure_crash_config();
+                ensure_vc_runtime_overrides();
             });
             let h = _app.handle().clone();
             std::thread::spawn(move || watch_orphans(h));

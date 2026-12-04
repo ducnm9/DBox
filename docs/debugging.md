@@ -126,6 +126,13 @@ DBox kiểm tra mỗi 10 giây. Tiến trình của bản Wine khác (CrossOver�
 - `HKCU\Software\Wine\WineDbg\ShowCrashDialog=0`: khi bật (mặc định), app crash mở hộp thoại winedbg
   và chờ người dùng bấm; ở chế độ rootless hộp thoại không hiện ra nên app trông như treo mãi. DBox
   tự đặt giá trị này khi khởi động; `create-prefix.sh` cũng đặt.
+- `HKCU\Software\Wine\AppDefaults\<exe>\DllOverrides`: với mọi .exe có kèm `vcruntime140.dll` trong
+  cùng thư mục, DBox đặt các DLL VC++ runtime đi kèm thành `native,builtin` (quét ổ C: lúc khởi động
+  và mỗi lần mở app). Lý do: fclauncher.exe của FC Online (Themida) gặp bản builtin của Wine thì
+  máy ảo của Themida tính sai con trỏ (nửa cao lệch +1), lỗi truy cập bộ nhớ xảy ra khi Themida đang
+  giữ khoá, trình xử lý VEH của nó chờ chính khoá đó: 99% CPU, không cửa sổ. Cách nhận ra: `lldb -p`
+  luồng thứ 2 quay ở `lock cmpxchg` + `pause`; `WINEDEBUG=+seh` có `EXCEPTION_ACCESS_VIOLATION` rồi
+  `calling handler` không có `returned`. Xảy ra trên mọi Wine macOS đã thử (CX 26.2, 11.0, Staging 11.21).
 
 ## Kiểm thử
 

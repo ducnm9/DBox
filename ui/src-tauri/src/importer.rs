@@ -97,6 +97,70 @@ pub fn compat_args(exe: &Path) -> (Vec<String>, Option<String>) {
     }
 }
 
+/// DLL của bộ VC++ runtime (Microsoft) mà app hay kèm theo cạnh file .exe.
+const VC_RUNTIME_DLLS: &[&str] = &[
+    "vcruntime140", "vcruntime140_1", "msvcp140", "msvcp140_1", "msvcp140_2",
+    "msvcp140_atomic_wait", "msvcp140_codecvt_ids", "concrt140", "vccorlib140",
+];
+
+/// Tìm các .exe có kèm VC++ runtime thật trong cùng thư mục: trả (tên exe viết thường, các DLL đó).
+/// Wine mặc định dùng bản builtin của nó thay cho các DLL này (kể cả khi app kèm bản thật).
+/// Phần mềm bảo vệ như Themida kiểm tra các DLL runtime và hỏng khi gặp bản builtin: FC Online
+/// (fclauncher.exe) quay 99% CPU, không hiện cửa sổ. Dùng bản app kèm theo ("native") thì chạy.
+/// Bỏ qua C:\windows; không đi theo symlink.
+pub fn bundled_vc_runtime(drive_c: &Path) -> Vec<(String, Vec<String>)> {
+    fn walk(d: &Path, depth: u32, out: &mut Vec<(String, Vec<String>)>) {
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        let mut exes = vec![];
+        let mut dlls = vec![];
+        let mut subdirs = vec![];
+        for e in rd.flatten() {
+            let Ok(ft) = e.file_type() else { continue };
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            if ft.is_dir() {
+                if depth > 0 && name != "windows" {
+                    subdirs.push(e.path());
+                }
+            } else if ft.is_file() {
+                if let Some(stem) = name.strip_suffix(".dll") {
+                    if VC_RUNTIME_DLLS.contains(&stem) {
+                        dlls.push(stem.to_string());
+                    }
+                } else if name.ends_with(".exe") {
+                    exes.push(name);
+                }
+            }
+        }
+        if dlls.iter().any(|d| d == "vcruntime140") {
+            dlls.sort();
+            for x in exes {
+                out.push((x, dlls.clone()));
+            }
+        }
+        for s in subdirs {
+            walk(&s, depth - 1, out);
+        }
+    }
+    let mut out = vec![];
+    walk(drive_c, 8, &mut out);
+    out.sort();
+    out.dedup_by(|a, b| a.0 == b.0);
+    out
+}
+
+/// Nội dung file .reg đặt DllOverrides "native,builtin" theo từng exe (HKCU\Software\Wine\AppDefaults).
+pub fn vc_runtime_reg(items: &[(String, Vec<String>)]) -> String {
+    let mut s = String::from("Windows Registry Editor Version 5.00\r\n");
+    for (exe, dlls) in items {
+        let exe = exe.replace(['\\', '"', ']', '['], "");
+        s.push_str(&format!("\r\n[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\{exe}\\DllOverrides]\r\n"));
+        for d in dlls {
+            s.push_str(&format!("\"{d}\"=\"native,builtin\"\r\n"));
+        }
+    }
+    s
+}
+
 fn is_installer_name(stem: &str) -> bool {
     let s = stem.to_ascii_lowercase();
     ["setup", "install", "installer", "cai-dat", "caidat"].iter().any(|k| s.contains(k))
@@ -358,6 +422,31 @@ pub fn desktop_items(prefix: &Path) -> Vec<(String, Launch, &'static str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tim_vc_runtime_di_kem() {
+        let c = std::env::temp_dir().join(format!("dbox-vcrt-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&c);
+        let game = c.join("Garena/Games/32837/mojitodata");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::create_dir_all(c.join("windows/system32")).unwrap();
+        for f in ["fclauncher.exe", "fczf.exe", "VCRUNTIME140.dll", "msvcp140.dll", "other.dll"] {
+            std::fs::write(game.join(f), b"x").unwrap();
+        }
+        // C:\windows bị bỏ qua; thư mục chỉ có msvcp140 (không có vcruntime140) không tính.
+        std::fs::write(c.join("windows/system32/vcruntime140.dll"), b"x").unwrap();
+        std::fs::write(c.join("windows/system32/a.exe"), b"x").unwrap();
+        std::fs::create_dir_all(c.join("App")).unwrap();
+        std::fs::write(c.join("App/app.exe"), b"x").unwrap();
+        std::fs::write(c.join("App/msvcp140.dll"), b"x").unwrap();
+        let got = bundled_vc_runtime(&c);
+        let dlls = vec!["msvcp140".to_string(), "vcruntime140".to_string()];
+        assert_eq!(got, vec![("fclauncher.exe".into(), dlls.clone()), ("fczf.exe".into(), dlls)]);
+        let reg = vc_runtime_reg(&got[..1]);
+        assert!(reg.contains("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\fclauncher.exe\\DllOverrides]"));
+        assert!(reg.contains("\"vcruntime140\"=\"native,builtin\""));
+        let _ = std::fs::remove_dir_all(&c);
+    }
 
     fn fake_prefix() -> PathBuf {
         let p = std::env::temp_dir().join(format!("dbox-import-test-{}", std::process::id()));
