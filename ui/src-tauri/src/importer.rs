@@ -9,7 +9,6 @@
 //
 // Chép bằng `cp -c` (nhân bản APFS: tức thì, không tốn thêm dung lượng khi cùng ổ đĩa).
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 
