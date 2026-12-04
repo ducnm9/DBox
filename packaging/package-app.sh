@@ -63,6 +63,10 @@ cp "$ROOT"/scripts/*.sh "$RES/scripts/"
 cp "$ROOT/apps/catalog.tsv" "$RES/apps/"
 cp "$ROOT/THIRD_PARTY_NOTICES.md" "$RES/"
 tar -xJf "$RUNTIME_ARCHIVE" -C "$RES/runtime"
+# Bộ cài app (packaging/apps.lock): cài được ngay, không cần mạng.
+bash "$HERE/fetch-apps.sh" "$DIST/apps"
+mkdir -p "$RES/apps/installers"
+cp "$DIST"/apps/*.exe "$RES/apps/installers/"
 ls -d "$RES"/runtime/wine-cx-*/bin/wine >/dev/null || die "runtime archive has no wine-cx-*/bin/wine"
 xattr -cr "$APP" 2>/dev/null || true
 

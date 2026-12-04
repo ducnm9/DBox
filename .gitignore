@@ -18,3 +18,4 @@
 
 # Test programs built by tests/*/build.sh
 /tests/**/*.exe
+/apps/installers/

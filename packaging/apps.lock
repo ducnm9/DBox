@@ -1,0 +1,7 @@
+# Bộ cài app đóng gói sẵn trong DBox.app (Contents/Resources/apps/installers/<key>.exe).
+# packaging/fetch-apps.sh tải về dist/apps/ và kiểm sha256; package-app.sh chép vào app.
+# key phải trùng apps/catalog.tsv. TAB phân cách. Đổi version: sửa url + sha256 cùng lúc.
+# key	url	sha256
+firefox	https://download-installer.cdn.mozilla.net/pub/firefox/releases/161.0.1/win64/vi/Firefox%20Setup%20161.0.1.exe	349f136dabfa06933e83ce3ef86e98a59b5a6f6b0001ad328ae1b7f3eb23927a
+7zip	https://www.7-zip.org/a/7z2501-x64.exe	78afa2a1c773caf3cf7edf62f857d2a8a5da55fb0fff5da416074c0d28b2b55f
+notepadpp	https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.Installer.x64.exe	ce3267f5c4e7e42f847e00f4b20234da6150647203033cdde34a69593efc3152

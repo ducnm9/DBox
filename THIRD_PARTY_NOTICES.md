@@ -65,6 +65,21 @@ MacPorts. Sources are available from the upstream projects below or from MacPort
 | zlib | zlib |
 | Zstandard | BSD-3-Clause (or GPL-2.0) |
 
+## Bundled Windows application installers
+
+DBox.app ships the unmodified official installers listed in `packaging/apps.lock` (exact URL
+and SHA-256 of each file) so they install without a network connection. DBox runs them inside
+its virtual C: drive; it does not modify them.
+
+- Mozilla Firefox 161.0.1 (Vietnamese, win64): Mozilla Public License 2.0. Source:
+  <https://archive.mozilla.org/pub/firefox/releases/161.0.1/source/>. "Firefox" is a trademark
+  of the Mozilla Foundation; DBox redistributes the unmodified build.
+- 7-Zip 25.01 (x64): GNU LGPL 2.1-or-later, with the unRAR restriction and BSD-3-Clause parts
+  as described in the 7-Zip `License.txt`. Source: <https://www.7-zip.org/download.html>.
+- Notepad++ 8.9.9.1 (x64): GNU GPL 3.0-or-later. Source:
+  <https://github.com/notepad-plus-plus/notepad-plus-plus/tree/v8.9.9.1>. On request we also
+  provide the corresponding source for the exact installer we ship.
+
 ## DBox application
 
 - Tauri 2 and its Rust and JavaScript dependencies: MIT or Apache-2.0 (see

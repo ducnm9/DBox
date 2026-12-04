@@ -11,6 +11,7 @@ WINE="$(resolve_wine)"
 [[ -f "$WINEPREFIX/system.reg" ]] || die "Chưa có prefix. Chạy create-prefix.sh trước."
 
 CATALOG="$ROOT_DIR/apps/catalog.tsv"
+BUNDLED="$ROOT_DIR/apps/installers"   # bộ cài đi kèm DBox.app (packaging/apps.lock)
 DESKTOP="$WINEPREFIX/drive_c/users/$USER/Desktop"
 mkdir -p "$DESKTOP"
 
@@ -48,15 +49,18 @@ install_from_catalog() { # key
     [[ "$key" != "$want" ]] && continue
     found=1
     [[ -n "$url" ]] || die "App '$key' chưa có URL trong catalog."
-    local out="$DL_DIR/$key${url##*.}"
+    local out
     case "$url" in
       *.zip) out="$DL_DIR/$key.zip" ;;
       *)     out="$DL_DIR/$key.exe" ;;
     esac
-    log "Tải $name ..."
-    if [[ -s "$out" ]]; then
-      log "  (đã có $out, bỏ qua tải)"
+    if [[ -s "$BUNDLED/$key.exe" ]]; then
+      out="$BUNDLED/$key.exe"
+      log "Cài $name từ bộ cài đi kèm DBox"
+    elif [[ -s "$out" ]]; then
+      log "Tải $name ... (đã có $out, bỏ qua tải)"
     else
+      log "Tải $name ..."
       curl -fL --retry 3 -o "$out" "$url" || { warn "Tải $name lỗi (URL có thể đã đổi version trong catalog)."; return 1; }
     fi
     if [[ "$out" == *.zip ]]; then
@@ -64,9 +68,14 @@ install_from_catalog() { # key
       mkdir -p "$WINEPREFIX/drive_c/$key"
       /usr/bin/unzip -oq "$out" -d "$WINEPREFIX/drive_c/$key" || warn "Giải nén lỗi."
     else
+      # Chép vào ổ C: ảo rồi chạy bằng đường dẫn C:\: ổ Z: đã bị gỡ nên Wine không đổi được
+      # đường dẫn Mac, và bản CrossOver crash (mã 139) khi gặp đường dẫn như vậy.
+      local inbox="$WINEPREFIX/drive_c/users/$USER/Downloads/DBox"
+      mkdir -p "$inbox"
+      cp -c "$out" "$inbox/$key.exe" 2>/dev/null || cp "$out" "$inbox/$key.exe"
       log "  Cài $name (thầm: ${args:-<không>})"
       # shellcheck disable=SC2086
-      "$WINE" "$out" ${args:-} >>"$LOG_DIR/install-$key.log" 2>&1 || \
+      "$WINE" "C:\\users\\$USER\\Downloads\\DBox\\$key.exe" ${args:-} >>"$LOG_DIR/install-$key.log" 2>&1 || \
         warn "$name cài có thể chưa trọn; xem log/install-$key.log"
     fi
     log "  Xong $name."
