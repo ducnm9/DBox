@@ -1,0 +1,20 @@
+/* Khung cửa sổ HTML (window.js). Không đặt z-index: thứ tự cửa sổ theo thứ tự DOM, và Start menu,
+   hộp thoại phía sau trong DOM vẫn nằm trên. */
+#winlayer { position: absolute; left: 0; top: 0; right: 0; bottom: 44px; pointer-events: none; overflow: hidden; }
+.hw { position: absolute; display: flex; flex-direction: column; pointer-events: auto;
+  background: #f7f9fd; color: #1a2740; border-radius: 10px; overflow: hidden;
+  border: 1px solid rgba(0,0,0,.25); box-shadow: 0 12px 44px rgba(0,0,0,.45); }
+.hw--max { border-radius: 0; }
+.hw-bar { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px 0 12px; flex: none;
+  background: linear-gradient(#e9f0fb, #d6e1f3); border-bottom: 1px solid rgba(0,0,0,.1); cursor: default; }
+.hw-ico { font-size: 16px; }
+.hw-title { flex: 1; font-weight: 600; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hw-btn { width: 30px; height: 24px; border: 0; border-radius: 5px; background: transparent; color: #1a2740; cursor: pointer; font-size: 13px; }
+.hw-btn:hover { background: rgba(0,0,0,.09); }
+.hw-close:hover { background: #e5484d; color: #fff; }
+.hw-body { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.hw-rz { position: absolute; z-index: 2; }
+.hw-rz[data-d="e"] { right: 0; top: 34px; bottom: 10px; width: 5px; cursor: ew-resize; }
+.hw-rz[data-d="s"] { bottom: 0; left: 0; right: 10px; height: 5px; cursor: ns-resize; }
+.hw-rz[data-d="se"] { right: 0; bottom: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+.hw--max .hw-rz { display: none; }
