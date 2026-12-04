@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   release:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 90
     env:
       HAS_CERT: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
@@ -87,5 +87,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           notes="$(awk -v v="$VERSION" '$0 ~ "^## \\[?"v"\\]?" {f=1; next} /^## / && f {exit} f' CHANGELOG.md)"
-          gh release create "$GITHUB_REF_NAME" --title "DBox $VERSION" --notes "$notes" \
-            "dist/DBox-$VERSION-macos-arm64.dmg" "dist/DBox-$VERSION-macos-arm64.dmg.sha256" THIRD_PARTY_NOTICES.md
+          files=("dist/DBox-$VERSION-macos-arm64.dmg" "dist/DBox-$VERSION-macos-arm64.dmg.sha256" THIRD_PARTY_NOTICES.md)
+          # Release có thể đã được tạo sẵn trên web: khi đó chỉ đính kèm file và cập nhật mô tả.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "DBox $VERSION" --notes "$notes"
+          else
+            gh release create "$GITHUB_REF_NAME" --title "DBox $VERSION" --notes "$notes" "${files[@]}"
+          fi
