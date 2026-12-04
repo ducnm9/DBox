@@ -1,4 +1,14 @@
-# DBox
+<p align="center">
+  <img src="assets/icon.png" alt="DBox logo" width="128" height="128">
+</p>
+
+<h1 align="center">DBox</h1>
+
+<p align="center"><em>Game virtualization for Mac. Windows apps and games on Apple Silicon, without a Windows license or a virtual machine.</em></p>
+
+<p align="center">
+  <img src="assets/banner.jpg" alt="DBox: Game Virtualization for Mac" width="720">
+</p>
 
 DBox runs Windows apps and games on Apple Silicon Macs without a Windows license or a virtual
 machine. It opens a Windows-style desktop in a Mac window. Each Windows program runs through Wine
@@ -30,13 +40,42 @@ FC Online (Themida-protected launcher, XIGNCODE3 anti-cheat, Direct3D 11) from l
 2. Drag **DBox** onto **Applications**, then open it.
 3. Install Rosetta 2 if needed: `softwareupdate --install-rosetta --agree-to-license`.
 4. Grant DBox **Accessibility** access when asked (System Settings › Privacy & Security).
-5. Open **Thiết lập** (Setup) and create the virtual C: drive.
+5. DBox checks the Mac on first launch (Rosetta, Accessibility, free space) and creates the
+   virtual C: drive by itself. It then offers optional apps (Firefox, 7-Zip, Notepad++). Reopen
+   it any time from **Start › Thiết lập** (Setup).
 
 If the build is not notarized, macOS blocks the first launch. Right-click DBox › Open, or run
 `xattr -dr com.apple.quarantine /Applications/DBox.app`. See `packaging/README-FIRST.txt`.
 
-**Requirements:** Apple Silicon Mac (M1 or later), macOS 14+, Rosetta 2, about 2 GB of disk for
-DBox plus whatever your apps need (FC Online needs about 45 GB). The UI is in Vietnamese.
+### Accessibility permission
+
+DBox needs the macOS **Accessibility** permission to keep Windows windows inside its frame.
+
+1. In the setup window, click **Cấp quyền…** (Grant) or **Mở Cài đặt** (Open Settings).
+2. Turn on **DBox** under System Settings › Privacy & Security › Accessibility.
+3. The setup window checks again every few seconds. Click **↻ Kiểm tra lại** to check at once.
+
+If DBox is switched on but the setup window still shows a red mark, the list may hold an entry
+from an older build (builds are ad-hoc signed, so each one has a different signature):
+
+1. Click **Đặt lại quyền** (Reset permission) and grant it again, or
+2. Click **Khởi động lại DBox** (Restart DBox), or
+3. Remove DBox from the Accessibility list with the **−** button, add it back, and reopen DBox.
+
+You can close the setup window with **Đóng** / **Để sau** (Later) and reopen it from
+**Start › Thiết lập**. Without this permission DBox still starts, but Windows windows are not
+placed inside the frame.
+
+**Requirements:** Apple Silicon Mac (M1 or later), macOS 14 to 27, Rosetta 2, about 2 GB of disk
+for DBox plus whatever your apps need (FC Online needs about 45 GB). The UI is in Vietnamese.
+
+> **Warning: macOS 28.** Apple says Rosetta 2 stops working for most Intel apps from macOS 28.
+> DBox's runtime is x86_64, so it is expected to stop working there. Do not upgrade if you rely
+> on DBox. Details: [docs/rosetta.md](docs/rosetta.md).
+
+> **Personal research and education only.** DBox is an experiment, provided as is, with no
+> warranty. Running games through Wine can break a publisher's terms and get accounts banned.
+> Read [DISCLAIMER.md](DISCLAIMER.md) before use.
 
 ## Build from source
 
@@ -74,7 +113,10 @@ These are local and git-ignored: `runtime/` (Wine builds and virtual C: drives),
 | [docs/development.md](docs/development.md) | Dev setup, scripts, tests, dev hooks |
 | [docs/release.md](docs/release.md) | Versioning, packaging, signing, notarization, CI/CD |
 | [docs/debugging.md](docs/debugging.md) | Logs, run states, recognised errors, diagnostic mode, bug reports |
+| [docs/rosetta.md](docs/rosetta.md) | Rosetta 2 dependency, macOS 28 risk, options |
+| [DISCLAIMER.md](DISCLAIMER.md) | Intended use, no warranty, legal and account risks |
 | [docs/wine-runtime.md](docs/wine-runtime.md) | Building Wine from the CrossOver sources, DXMT, benchmarks |
+| [docs/apps/](docs/apps/) | Per-app notes: status, applied rules, known issues, optimisation ideas |
 | [docs/research/](docs/research/) | Market and licensing research, DirectX/UX review, FC Online case study |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes |
 | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Licenses of the embedded components |
@@ -85,4 +127,5 @@ These are local and git-ignored: `runtime/` (Wine builds and virtual C: drives),
 - Kernel-mode anti-cheat drivers do not run under Wine. DBox does not try to bypass anti-cheat.
 - No Direct3D 12 yet (DXMT covers 10/11).
 - Wine is not a security sandbox. Windows programs run as your macOS user.
-- DBox depends on Rosetta 2 to run x86/x64 Windows code.
+- DBox depends on Rosetta 2 to run x86/x64 Windows code. Apple ends general Rosetta support in
+  macOS 28, so DBox supports macOS 14 to 27 only ([docs/rosetta.md](docs/rosetta.md)).

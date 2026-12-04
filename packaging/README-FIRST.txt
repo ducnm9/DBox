@@ -13,6 +13,9 @@ If macOS says DBox "cannot be opened" or "is damaged"
 First launch
   - Rosetta 2 is required (Windows programs are x86/x64):
       softwareupdate --install-rosetta --agree-to-license
+    WARNING: Apple ends general Rosetta support in macOS 28. DBox is expected to stop working
+    there, so do not upgrade macOS if you rely on it. Supported: macOS 14 to 27.
+  - DBox is for personal research and education only, with no warranty. See DISCLAIMER.md.
   - DBox asks for Accessibility permission (System Settings > Privacy & Security >
     Accessibility). It needs it to place Windows program windows inside the DBox frame.
     Unsigned/ad-hoc builds must be re-allowed after each update.

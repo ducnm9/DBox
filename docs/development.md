@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Apple Silicon Mac, macOS 14 or later, Rosetta 2
+- Apple Silicon Mac, macOS 14 to 27, Rosetta 2 (not supported on macOS 28+, see [rosetta.md](rosetta.md))
 - Rust (stable), Node 20, Xcode command line tools
 - Homebrew. Building Wine also needs `mingw-w64 bison freetype gnutls sdl2 vulkan-headers`.
 

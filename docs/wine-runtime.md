@@ -72,6 +72,8 @@ case and hung on 32-bit D3D9, so DBox does not use it.
   DBox copies dropped files into the C: drive, and the test runner copies programs into
   `C:\dbox-tests\`. DBox reports this case as `wine_crash`.
 - No Direct3D 12 (DXMT covers 10/11).
+- **The runtime is x86_64 and needs Rosetta 2**, which Apple ends for general use in macOS 28.
+  See [rosetta.md](rosetta.md).
 - Each backend has its own C: drive, so apps installed under one are not visible under the other.
 
 ## Licenses
