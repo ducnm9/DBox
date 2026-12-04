@@ -256,16 +256,16 @@ pub fn looks_like_installer(p: &Path) -> bool {
     INSTALLER_MARKS.iter().any(|m| buf.windows(m.len()).any(|w| w == *m))
 }
 
-fn ext_of(p: &Path) -> String {
+pub(crate) fn ext_of(p: &Path) -> String {
     p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }
 
-fn stem_of(p: &Path) -> String {
+pub(crate) fn stem_of(p: &Path) -> String {
     p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into())
 }
 
 /// Tên đích chưa tồn tại: "x.exe", rồi "x (2).exe", "x (3).exe"...
-fn unique(dir: &Path, name: &str) -> PathBuf {
+pub(crate) fn unique(dir: &Path, name: &str) -> PathBuf {
     let p = dir.join(name);
     if !p.exists() {
         return p;
@@ -273,28 +273,6 @@ fn unique(dir: &Path, name: &str) -> PathBuf {
     let path = Path::new(name);
     let (stem, ext) = (stem_of(path), path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default());
     (2..1000).map(|i| dir.join(format!("{stem} ({i}){ext}"))).find(|p| !p.exists()).unwrap_or(p)
-}
-
-/// Chép (nhân bản APFS nếu được, không thì chép thường). Không đi theo symlink.
-fn copy(src: &Path, dest: &Path) -> Result<(), String> {
-    if let Some(d) = dest.parent() {
-        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
-    }
-    let try_cp = |clone: bool| {
-        let mut c = Command::new("/bin/cp");
-        if clone {
-            c.arg("-c");
-        }
-        c.arg("-R").arg(src).arg(dest).output()
-    };
-    match try_cp(true) {
-        Ok(o) if o.status.success() => Ok(()),
-        _ => match try_cp(false) {
-            Ok(o) if o.status.success() => Ok(()),
-            Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-            Err(e) => Err(e.to_string()),
-        },
-    }
 }
 
 /// Các .exe trong thư mục (sâu tối đa 2 cấp), file cài đứng trước.
@@ -319,7 +297,7 @@ fn exes_in(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
-fn run_exe(p: &Path, loose: bool) -> Launch {
+pub(crate) fn run_exe(p: &Path, loose: bool) -> Launch {
     Launch { name: stem_of(p), target: p.display().to_string(), args: vec![], loose }
 }
 
@@ -329,7 +307,7 @@ fn open_folder(prefix: &Path, p: &Path) -> Option<Launch> {
 }
 
 /// Sau khi chép/giải nén một thư mục: chạy file cài, hoặc .exe duy nhất, không thì mở thư mục.
-fn launch_for_dir(prefix: &Path, dir: &Path) -> (Option<Launch>, String) {
+pub(crate) fn launch_for_dir(prefix: &Path, dir: &Path) -> (Option<Launch>, String) {
     let exes = exes_in(dir);
     if let Some(i) = exes.iter().find(|p| looks_like_installer(p)) {
         return (Some(run_exe(i, true)), format!("Chạy trình cài đặt {}", i.file_name().unwrap_or_default().to_string_lossy()));
@@ -340,66 +318,10 @@ fn launch_for_dir(prefix: &Path, dir: &Path) -> (Option<Launch>, String) {
     (open_folder(prefix, dir), format!("Có {} file .exe: mở thư mục để chọn", exes.len()))
 }
 
-/// Nhập một đường dẫn được thả vào DBox.
+/// Nhập một đường dẫn (lập kế hoạch rồi thực hiện ngay, không tiến độ). Đường nhập có xác nhận
+/// và tiến độ nằm ở importplan.rs.
 pub fn import(prefix: &Path, src: &Path) -> Result<Imported, String> {
-    let meta = std::fs::symlink_metadata(src).map_err(|e| format!("Không đọc được {}: {e}", src.display()))?;
-    if meta.file_type().is_symlink() {
-        return import(prefix, &std::fs::canonicalize(src).map_err(|e| e.to_string())?);
-    }
-    let name = src.file_name().map(|s| s.to_string_lossy().to_string()).ok_or("Tên file lạ")?;
-    let home = user_dir(prefix);
-    let inbox = home.join("Downloads/DBox");
-    let desktop = home.join("Desktop");
-    let ext = ext_of(src);
-    let source = src.display().to_string();
-
-    let (kind, dest, launch, message) = if meta.is_dir() {
-        let dest = unique(&desktop, &name);
-        copy(src, &dest)?;
-        let (l, m) = launch_for_dir(prefix, &dest);
-        // Thư mục không có file cài: để trên Desktop làm icon, không tự mở.
-        let l = if l.as_ref().map(|l| l.loose).unwrap_or(false) { l } else { None };
-        ("folder", dest, l, if m.starts_with("Chạy trình cài") { m } else { "Đã thêm thư mục vào màn hình".into() })
-    } else if ext == "msi" {
-        let dest = unique(&inbox, &name);
-        copy(src, &dest)?;
-        let w = to_windows(prefix, &dest).ok_or("đích nằm ngoài ổ C:")?;
-        let l = Launch { name: stem_of(src), target: "msiexec".into(), args: vec!["/i".into(), w], loose: true };
-        ("msi", dest, Some(l), "Chạy trình cài đặt .msi".into())
-    } else if ext == "exe" {
-        if looks_like_installer(src) {
-            let dest = unique(&inbox, &name);
-            copy(src, &dest)?;
-            let l = run_exe(&dest, true);
-            ("installer", dest, Some(l), "Chạy trình cài đặt".into())
-        } else {
-            let dest = unique(&desktop, &name);
-            copy(src, &dest)?;
-            let l = run_exe(&dest, false);
-            ("app", dest, Some(l), "Đã thêm vào màn hình và mở".into())
-        }
-    } else if ext == "zip" {
-        let dest = unique(&inbox, &stem_of(src));
-        std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
-        let ok = Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(src).arg(&dest).status().map(|s| s.success()).unwrap_or(false);
-        if !ok {
-            return Err(format!("Không giải nén được {name}"));
-        }
-        let (l, m) = launch_for_dir(prefix, &dest);
-        ("zip", dest, l, m)
-    } else {
-        let msg = format!("{name}: DBox chỉ nhận file .exe, .msi, .zip hoặc thư mục.");
-        return Ok(Imported { source, kind: "unsupported".into(), dest: String::new(), win_path: String::new(), launch: None, message: msg });
-    };
-    crate::dlog::info("import", &format!("{kind}: {} -> {}", src.display(), dest.display()));
-    Ok(Imported {
-        source,
-        kind: kind.into(),
-        win_path: to_windows(prefix, &dest).unwrap_or_default(),
-        dest: dest.display().to_string(),
-        launch,
-        message,
-    })
+    crate::importplan::import_one(prefix, src)
 }
 
 /// Mở một shortcut: đọc .lnk để chạy thẳng file .exe đích (theo dõi được đúng tiến trình, thêm
