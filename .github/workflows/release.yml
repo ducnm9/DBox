@@ -43,6 +43,13 @@ jobs:
         with:
           workspaces: ui/src-tauri
 
+      # Test doc_file_exe đọc các file .exe do mingw-w64 biên dịch (giống ci.yml).
+      - name: Build test programs (mingw-w64)
+        run: |
+          brew install mingw-w64
+          bash tests/dx/build.sh
+          bash tests/crash/build.sh
+
       - name: Unit tests
         working-directory: ui
         run: |
