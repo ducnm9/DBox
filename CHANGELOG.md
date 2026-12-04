@@ -4,6 +4,35 @@ All notable changes to DBox are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-05
+
+### Added
+- File Manager inside DBox: browse the virtual C: drive in a list or grid with breadcrumb,
+  back/forward/up, search, sorting, quick-access folders and a context menu ("Mở trong Finder",
+  copy path, properties). My Computer, the C: icon, the Start menu and dropped folders open it
+  instead of winefile or Finder. winefile stays in the Start menu as an advanced tool.
+- Reusable in-app window frame (title bar, move, resize, close) that stays above Wine windows.
+- Import dialog: dropped files are listed with their detected action, destination and size
+  before anything runs. The action can be changed, copying and extraction show progress and
+  can be cancelled, and errors stay visible. New "Mở file…" entry in the Start menu.
+- Desktop icon menu: rename, delete (shortcut only, the app stays installed), open file
+  location, uninstall when the program has an uninstaller.
+- Broken shortcuts (target no longer exists) are dimmed, and the Start menu can clean them up.
+- Start menu groups: "App của tôi" and "Công cụ Windows".
+- Firefox 161.0.1, 7-Zip 25.01 and Notepad++ 8.9.9.1 installers ship inside DBox.app, pinned by
+  SHA-256 in `packaging/apps.lock`, so they install without a network connection.
+
+### Changed
+- One SVG icon set for the desktop and Start menu, and design tokens (CSS variables) for
+  colors, spacing, radii and shadows.
+- Wine's built-in tools no longer leave `.bat` files on the Windows desktop. Old ones created
+  by DBox are removed.
+
+### Fixed
+- Catalog apps did not install with the CrossOver runtime: the installer was started by its Mac
+  path, which Wine cannot map without `Z:`, and Wine crashed (exit 139). Installers are now
+  copied into the C: drive and started by their `C:\` path.
+
 ## [0.1.0] - 2026-12-04
 
 First public build.

@@ -1,6 +1,6 @@
 [package]
 name = "dbox"
-version = "0.1.0"
+version = "0.2.0"
 description = "DBox - Windows Lite cho macOS"
 edition = "2021"
 
