@@ -37,7 +37,7 @@ pub struct Imported {
     pub message: String,
 }
 
-fn user_dir(prefix: &Path) -> PathBuf {
+pub(crate) fn user_dir(prefix: &Path) -> PathBuf {
     let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
     prefix.join("drive_c/users").join(user)
 }
@@ -415,27 +415,94 @@ fn lnk_launch(prefix: &Path, p: &Path) -> Option<Launch> {
     Some(Launch { name: stem_of(p), target: "start".into(), args: vec![w], loose: true })
 }
 
-/// Shortcut trong Start Menu (trình cài thường chỉ tạo ở đây, không tạo trên Desktop). Bỏ mục
-/// gỡ cài đặt, hướng dẫn, trang web.
-fn start_menu_items(prefix: &Path) -> Vec<(String, Launch, &'static str)> {
-    fn walk(d: &Path, depth: u32, out: &mut Vec<PathBuf>) {
-        let Ok(rd) = std::fs::read_dir(d) else { return };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() && depth > 0 {
-                walk(&p, depth - 1, out);
-            } else if ext_of(&p) == "lnk" {
-                out.push(p);
+/// Một icon lấy từ Desktop / Start Menu của Windows.
+#[derive(Clone, Debug)]
+pub struct DesktopItem {
+    pub name: String,
+    pub launch: Launch,
+    /// "lnk" | "exe" | "folder"
+    pub icon: &'static str,
+    /// Đường dẫn Unix của file .lnk/.exe/thư mục gốc (để đổi tên, xoá).
+    pub path: String,
+    /// Shortcut mà đích (trong ổ C:) không còn tồn tại.
+    pub broken: bool,
+    /// Lệnh gỡ cài đặt nếu tìm thấy (unins000.exe cạnh đích, hoặc shortcut "Uninstall" cùng thư mục Start Menu).
+    pub uninstall: Option<Launch>,
+    /// Thư mục chứa đích, dạng Windows "C:\..." (cho "Mở vị trí tệp"). Rỗng nếu không biết.
+    pub location: String,
+    pub from_start: bool,
+}
+
+const UNINSTALL_WORDS: [&str; 4] = ["uninstall", "gỡ", "go cai", "remove"];
+
+/// Đích của .lnk nằm trong ổ C: mà không còn tồn tại thì coi là hỏng. Đích ngoài ổ C: (không kiểm
+/// tra được) hoặc trong C:\windows (Wine tự quản) không bị coi là hỏng.
+pub(crate) fn lnk_is_broken(prefix: &Path, lnk: &Path) -> bool {
+    let Some(l) = crate::lnk::read(lnk) else { return false };
+    let t = l.target.trim();
+    let lower = t.to_ascii_lowercase();
+    if !lower.starts_with("c:\\") || lower.starts_with("c:\\windows\\") || lower == "c:\\windows" {
+        return false;
+    }
+    from_windows(prefix, t).is_none()
+}
+
+fn find_uninstall(prefix: &Path, lnk: &Path, target: Option<&Path>) -> Option<Launch> {
+    if let Some(dir) = target.and_then(|t| t.parent()) {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            let mut v: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+            v.sort();
+            if let Some(u) = v.into_iter().find(|p| {
+                let n = p.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+                ext_of(p) == "exe" && (n.starts_with("unins") || n == "uninstall.exe")
+            }) {
+                return Some(run_exe(&u, true));
             }
         }
     }
+    // Shortcut "Uninstall" cạnh shortcut này, trong thư mục con của Start Menu.
+    let dir = lnk.parent()?;
+    if !dir.to_string_lossy().contains("Start Menu/Programs/") {
+        return None;
+    }
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).collect();
+    v.sort();
+    v.into_iter()
+        .filter(|p| ext_of(p) == "lnk")
+        .find(|p| {
+            let n = stem_of(p).to_lowercase();
+            UNINSTALL_WORDS.iter().any(|k| n.contains(k))
+        })
+        .and_then(|p| lnk_launch(prefix, &p))
+}
+
+fn lnk_item(prefix: &Path, p: &Path, from_start: bool) -> Option<DesktopItem> {
+    let launch = lnk_launch(prefix, p)?;
+    let target = crate::lnk::read(p).and_then(|l| from_windows(prefix, &l.target));
+    let location = target
+        .as_ref()
+        .and_then(|t| if t.is_dir() { Some(t.clone()) } else { t.parent().map(|d| d.to_path_buf()) })
+        .and_then(|d| to_windows(prefix, &d))
+        .unwrap_or_default();
+    Some(DesktopItem {
+        name: stem_of(p),
+        launch,
+        icon: "lnk",
+        path: p.display().to_string(),
+        broken: lnk_is_broken(prefix, p),
+        uninstall: find_uninstall(prefix, p, target.as_deref()),
+        location,
+        from_start,
+    })
+}
+
+/// Shortcut trong Start Menu (trình cài thường chỉ tạo ở đây, không tạo trên Desktop). Bỏ mục
+/// gỡ cài đặt, hướng dẫn, trang web.
+fn start_menu_items(prefix: &Path) -> Vec<DesktopItem> {
     let skip = ["uninstall", "gỡ", "go cai", "remove", "readme", "help", "website", "manual", "hướng dẫn"];
     let mut files = vec![];
-    for d in [
-        prefix.join("drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs"),
-        user_dir(prefix).join("AppData/Roaming/Microsoft/Windows/Start Menu/Programs"),
-    ] {
-        walk(&d, 3, &mut files);
+    for d in start_menu_dirs(prefix) {
+        walk_lnk(&d, 3, &mut files);
     }
     files.sort();
     files
@@ -444,15 +511,38 @@ fn start_menu_items(prefix: &Path) -> Vec<(String, Launch, &'static str)> {
             let n = stem_of(p).to_lowercase();
             !skip.iter().any(|k| n.contains(k))
         })
-        .filter_map(|p| Some((stem_of(&p), lnk_launch(prefix, &p)?, "lnk")))
+        .filter_map(|p| lnk_item(prefix, &p, true))
         .collect()
 }
 
+pub(crate) fn start_menu_dirs(prefix: &Path) -> [PathBuf; 2] {
+    [
+        prefix.join("drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs"),
+        user_dir(prefix).join("AppData/Roaming/Microsoft/Windows/Start Menu/Programs"),
+    ]
+}
+
+pub(crate) fn desktop_dirs(prefix: &Path) -> [PathBuf; 2] {
+    [user_dir(prefix).join("Desktop"), prefix.join("drive_c/users/Public/Desktop")]
+}
+
+pub(crate) fn walk_lnk(d: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(d) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() && depth > 0 {
+            walk_lnk(&p, depth - 1, out);
+        } else if ext_of(&p) == "lnk" {
+            out.push(p);
+        }
+    }
+}
+
 /// Icon trên desktop DBox lấy từ Desktop của Windows (của người dùng và Public): shortcut
-/// (.lnk do trình cài đặt tạo), .exe, thư mục. (tên hiển thị, Launch, loại)
-pub fn desktop_items(prefix: &Path) -> Vec<(String, Launch, &'static str)> {
+/// (.lnk do trình cài đặt tạo), .exe, thư mục; sau đó là Start Menu.
+pub fn desktop_items(prefix: &Path) -> Vec<DesktopItem> {
     let mut v = vec![];
-    for dir in [user_dir(prefix).join("Desktop"), prefix.join("drive_c/users/Public/Desktop")] {
+    for dir in desktop_dirs(prefix) {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         let mut entries: Vec<_> = rd.flatten().map(|e| e.path()).collect();
         entries.sort();
@@ -461,16 +551,30 @@ pub fn desktop_items(prefix: &Path) -> Vec<(String, Launch, &'static str)> {
             if n.starts_with('.') || n.eq_ignore_ascii_case("desktop.ini") {
                 continue;
             }
+            let plain = |name: String, launch: Launch, icon: &'static str, location: String| DesktopItem {
+                name,
+                launch,
+                icon,
+                path: p.display().to_string(),
+                broken: false,
+                uninstall: None,
+                location,
+                from_start: false,
+            };
             match ext_of(&p).as_str() {
                 "lnk" => {
-                    if let Some(l) = lnk_launch(prefix, &p) {
-                        v.push((stem_of(&p), l, "lnk"));
+                    if let Some(it) = lnk_item(prefix, &p, false) {
+                        v.push(it);
                     }
                 }
-                "exe" => v.push((stem_of(&p), run_exe(&p, false), "exe")),
+                "exe" => {
+                    let loc = p.parent().and_then(|d| to_windows(prefix, d)).unwrap_or_default();
+                    v.push(plain(stem_of(&p), run_exe(&p, false), "exe", loc));
+                }
                 _ if p.is_dir() => {
                     if let Some(l) = open_folder(prefix, &p) {
-                        v.push((n.clone(), l, "folder"));
+                        let loc = to_windows(prefix, &p).unwrap_or_default();
+                        v.push(plain(n.clone(), l, "folder", loc));
                     }
                 }
                 _ => {}
@@ -607,7 +711,7 @@ mod tests {
         assert!(r.launch.unwrap().target.ends_with("Tool/setup.exe"));
 
         let items = desktop_items(&pre);
-        let names: Vec<_> = items.iter().map(|(n, _, k)| format!("{n}:{k}")).collect();
+        let names: Vec<_> = items.iter().map(|i| format!("{}:{}", i.name, i.icon)).collect();
         assert!(names.contains(&"MyApp:exe".to_string()) && names.contains(&"Game:folder".to_string()), "{names:?}");
         let _ = std::fs::remove_dir_all(&pre);
         let _ = std::fs::remove_dir_all(&src);

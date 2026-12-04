@@ -14,23 +14,28 @@ CATALOG="$ROOT_DIR/apps/catalog.tsv"
 DESKTOP="$WINEPREFIX/drive_c/users/$USER/Desktop"
 mkdir -p "$DESKTOP"
 
-# --- Shortcut cho app built-in của Wine --------------------------------------
-# Tạo file .bat trên desktop Windows; double-click là chạy.
-make_builtin() { # tên_hiển_thị  lệnh_windows
-  local name="$1" cmd="$2"
-  printf '@echo off\r\nstart "" %s\r\n' "$cmd" > "$DESKTOP/$name.bat"
-  log "  + $name"
+# --- App built-in của Wine ---------------------------------------------------
+# Icon built-in do DBox tự vẽ từ hằng BUILTINS (ui/src-tauri/src/main.rs), không cần file trên
+# Desktop. Trước đây script tạo file .bat ở đây; giờ chỉ dọn lại các .bat cũ do chính script này
+# tạo (đúng tên + đúng nội dung), không đụng file khác của người dùng.
+remove_legacy_builtin() { # tên_hiển_thị  lệnh_windows
+  local f="$DESKTOP/$1.bat"
+  [[ -f "$f" ]] || return 0
+  if [[ "$(cat "$f")" == "$(printf '@echo off\r\nstart "" %s\r' "$2")" ]]; then
+    rm -f "$f"
+    log "  - dọn $1.bat cũ"
+  fi
 }
 
 provision_builtins() {
-  log "Tạo shortcut app built-in..."
-  make_builtin "Notepad"        "notepad"
-  make_builtin "WordPad"        "wordpad"
-  make_builtin "File Manager"   "winefile"
-  make_builtin "Control Panel"  "control"
-  make_builtin "Command Prompt" "cmd"
-  make_builtin "Task Manager"   "taskmgr"
-  make_builtin "Registry"       "regedit"
+  log "App built-in có sẵn trong DBox (không tạo file trên Desktop)."
+  remove_legacy_builtin "Notepad"        "notepad"
+  remove_legacy_builtin "WordPad"        "wordpad"
+  remove_legacy_builtin "File Manager"   "winefile"
+  remove_legacy_builtin "Control Panel"  "control"
+  remove_legacy_builtin "Command Prompt" "cmd"
+  remove_legacy_builtin "Task Manager"   "taskmgr"
+  remove_legacy_builtin "Registry"       "regedit"
 }
 
 # --- Tải + cài app từ catalog ------------------------------------------------
