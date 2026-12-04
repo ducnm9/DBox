@@ -206,3 +206,8 @@ svg.i { display: block; }
 .icon .ico svg.i-computer { color: var(--icon-computer); }
 .icon .ico svg.i-bin { color: var(--icon-bin); }
 .sm-item .e svg.i { width: 22px; height: 22px; margin: 0 auto; color: var(--primary); }
+/* Shortcut hỏng (đích không còn) và nhóm Start menu */
+.icon.broken .ico { opacity: .4; filter: grayscale(1); }
+.icon.broken .name::after { content: " ⚠"; }
+.sm-item.broken { opacity: .5; }
+.sm-group { padding: 6px 10px 2px; font-size: 11px; font-weight: 600; opacity: .55; text-transform: uppercase; letter-spacing: .03em; }

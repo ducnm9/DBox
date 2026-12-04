@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ICONS, appIcon } from "./icons.js";
 import "./filemanager.js"; // định nghĩa window.openFileManager
+import { addIconMenuItems, initCleanButton } from "./icon-menu.js";
 
 const $ = (s) => document.querySelector(s);
 const iconsEl = $("#icons");
@@ -300,7 +301,7 @@ async function renderBackend() {
 let selected = null;
 function makeIcon(name, html, opts = {}) {
   const el = document.createElement("div");
-  el.className = "icon" + (opts.dim ? " dim" : "");
+  el.className = "icon" + (opts.dim ? " dim" : "") + (opts.broken ? " broken" : "");
   el.innerHTML = `<div class="ico">${html}</div><div class="name"></div>`;
   el.querySelector(".name").textContent = name;
   el.onclick = (e) => {
@@ -324,7 +325,7 @@ function renderDesktop() {
 
   for (const a of state.apps) {
     if (a.key === "winefile") continue;
-    add(makeIcon(a.name, glyph(a), { dim: !a.installed, onOpen: () => launch(a), app: a }));
+    add(makeIcon(a.name, glyph(a), { dim: !a.installed, broken: a.broken, onOpen: () => launch(a), app: a }));
   }
 }
 
@@ -336,15 +337,26 @@ function renderStartMenu() {
   fmItem.innerHTML = `<span class="e">🖥</span><span>File Manager</span><small></small>`;
   fmItem.onclick = () => { startMenu.classList.add("hidden"); window.openFileManager(); };
   list.appendChild(fmItem);
-  for (const a of state.apps) {
-    const it = document.createElement("div");
-    it.className = "sm-item";
-    it.innerHTML = `<span class="e">${a.key === "winefile" ? ICONS.computer : appIcon(a.key)}</span><span></span><small>${a.installed ? "" : "cài"}</small>`;
-    it.children[1].textContent = a.name;
-    it.onclick = () => { startMenu.classList.add("hidden"); launch(a); };
-    list.appendChild(it);
+  // Nhóm: "App của tôi" (app đã cài, catalog, shortcut) và "Công cụ Windows" (built-in).
+  for (const [group, title] of [["mine", "App của tôi"], ["tools", "Công cụ Windows"]]) {
+    const apps = state.apps.filter((a) => (a.group || "mine") === group);
+    if (!apps.length) continue;
+    const h = document.createElement("div");
+    h.className = "sm-group";
+    h.textContent = title;
+    list.appendChild(h);
+    for (const a of apps) {
+      const it = document.createElement("div");
+      it.className = "sm-item" + (a.broken ? " broken" : "");
+      it.innerHTML = `<span class="e">${a.key === "winefile" ? ICONS.computer : appIcon(a.key)}</span><span></span><small>${a.broken ? "hỏng" : (a.installed ? "" : "cài")}</small>`;
+      it.children[1].textContent = a.name;
+      it.onclick = () => { startMenu.classList.add("hidden"); launch(a); };
+      if (a.kind === "desktop" && a.path) it.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); showCtx(e, a); };
+      list.appendChild(it);
+    }
   }
 }
+initCleanButton({ toast, refresh });
 
 // Taskbar: một nút cho mỗi cửa sổ Windows đang mở (dữ liệu thật từ dock.rs).
 function renderTasks(list) {
@@ -580,8 +592,9 @@ function showCtx(e, a) {
     item("Mở ở chế độ chẩn đoán (ghi log chi tiết):", null, "ctx-head");
     for (const [k, label] of DIAG) item("   " + label, () => launch(a, k));
   }
+  addIconMenuItems(ctx, a, { toast, refresh });
   ctx.style.left = Math.min(e.clientX, window.innerWidth - 250) + "px";
-  ctx.style.top = Math.min(e.clientY, window.innerHeight - 200) + "px";
+  ctx.style.top = Math.min(e.clientY, window.innerHeight - 330) + "px";
   ctx.classList.remove("hidden");
 }
 document.addEventListener("click", () => ctx.classList.add("hidden"));

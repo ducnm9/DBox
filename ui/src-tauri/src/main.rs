@@ -12,6 +12,7 @@ mod lnk;
 mod orphan;
 mod paths;
 mod report;
+mod shortcuts;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -268,6 +269,16 @@ struct AppEntry {
     loose: bool,
     /// Loại icon cho desktop: "" | "lnk" | "exe" | "folder".
     icon: String,
+    /// Đường dẫn Unix của shortcut/file gốc (rỗng với app built-in/catalog).
+    path: String,
+    /// Shortcut mà đích không còn tồn tại.
+    broken: bool,
+    /// Nhóm trong Start menu: "tools" (công cụ Windows) | "mine" (App của tôi).
+    group: String,
+    /// Thư mục chứa đích (dạng C:\...) cho "Mở vị trí tệp". Rỗng nếu không có.
+    location: String,
+    /// Lệnh gỡ cài đặt nếu tìm thấy: (target, args).
+    uninstall: Option<(String, Vec<String>)>,
 }
 
 const BUILTINS: &[(&str, &str)] = &[
@@ -294,6 +305,11 @@ fn list_apps() -> Vec<AppEntry> {
             args: vec![],
             loose: false,
             icon: String::new(),
+            path: String::new(),
+            broken: false,
+            group: "tools".into(),
+            location: String::new(),
+            uninstall: None,
         })
         .collect();
 
@@ -325,6 +341,11 @@ fn list_apps() -> Vec<AppEntry> {
                 args: vec![],
                 loose: false,
                 icon: String::new(),
+                path: String::new(),
+                broken: false,
+                group: "mine".into(),
+                location: String::new(),
+                uninstall: None,
             });
         }
     }
@@ -333,19 +354,25 @@ fn list_apps() -> Vec<AppEntry> {
     // "My Computer" là tên hiển thị của File Manager trên desktop.
     let mut known: std::collections::HashSet<String> = v.iter().map(|a| a.name.to_lowercase()).collect();
     known.insert("my computer".into());
-    for (name, l, icon) in importer::desktop_items(&prefix_dir()) {
-        if !known.insert(name.to_lowercase()) {
+    for it in importer::desktop_items(&prefix_dir()) {
+        if !known.insert(it.name.to_lowercase()) {
             continue;
         }
+        let l = it.launch;
         v.push(AppEntry {
             key: format!("desktop:{}:{}", l.target, l.args.join(" ")),
-            name,
+            name: it.name,
             kind: "desktop".into(),
             installed: true,
             launch: l.target,
             args: l.args,
             loose: l.loose,
-            icon: icon.into(),
+            icon: it.icon.into(),
+            path: it.path,
+            broken: it.broken,
+            group: "mine".into(),
+            location: it.location,
+            uninstall: it.uninstall.map(|u| (u.target, u.args)),
         });
     }
     v
@@ -1143,6 +1170,10 @@ fn main() {
             fs_browse::fm_info,
             fs_browse::open_path,
             fs_browse::reveal_in_finder,
+            shortcuts::rename_shortcut,
+            shortcuts::delete_shortcut,
+            shortcuts::count_broken_shortcuts,
+            shortcuts::clean_broken_shortcuts,
         ])
         .build(tauri::generate_context!())
         .expect("Lỗi khởi chạy DBox")
