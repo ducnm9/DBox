@@ -430,7 +430,6 @@ pub struct DesktopItem {
     pub uninstall: Option<Launch>,
     /// Thư mục chứa đích, dạng Windows "C:\..." (cho "Mở vị trí tệp"). Rỗng nếu không biết.
     pub location: String,
-    pub from_start: bool,
 }
 
 const UNINSTALL_WORDS: [&str; 4] = ["uninstall", "gỡ", "go cai", "remove"];
@@ -476,7 +475,7 @@ fn find_uninstall(prefix: &Path, lnk: &Path, target: Option<&Path>) -> Option<La
         .and_then(|p| lnk_launch(prefix, &p))
 }
 
-fn lnk_item(prefix: &Path, p: &Path, from_start: bool) -> Option<DesktopItem> {
+fn lnk_item(prefix: &Path, p: &Path) -> Option<DesktopItem> {
     let launch = lnk_launch(prefix, p)?;
     let target = crate::lnk::read(p).and_then(|l| from_windows(prefix, &l.target));
     let location = target
@@ -492,7 +491,6 @@ fn lnk_item(prefix: &Path, p: &Path, from_start: bool) -> Option<DesktopItem> {
         broken: lnk_is_broken(prefix, p),
         uninstall: find_uninstall(prefix, p, target.as_deref()),
         location,
-        from_start,
     })
 }
 
@@ -511,7 +509,7 @@ fn start_menu_items(prefix: &Path) -> Vec<DesktopItem> {
             let n = stem_of(p).to_lowercase();
             !skip.iter().any(|k| n.contains(k))
         })
-        .filter_map(|p| lnk_item(prefix, &p, true))
+        .filter_map(|p| lnk_item(prefix, &p))
         .collect()
 }
 
@@ -559,11 +557,10 @@ pub fn desktop_items(prefix: &Path) -> Vec<DesktopItem> {
                 broken: false,
                 uninstall: None,
                 location,
-                from_start: false,
             };
             match ext_of(&p).as_str() {
                 "lnk" => {
-                    if let Some(it) = lnk_item(prefix, &p, false) {
+                    if let Some(it) = lnk_item(prefix, &p) {
                         v.push(it);
                     }
                 }

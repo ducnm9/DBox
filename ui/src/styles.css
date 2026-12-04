@@ -147,3 +147,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webk
 .optional-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
 .optional-list label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
 .row { display: flex; gap: 8px; }
+
+/* Shortcut hỏng (đích không còn) và nhóm Start menu */
+.icon.broken .ico { opacity: .4; filter: grayscale(1); }
+.icon.broken .name::after { content: " ⚠"; }
+.sm-item.broken { opacity: .5; }
+.sm-group { padding: 6px 10px 2px; font-size: 11px; font-weight: 600; opacity: .55; text-transform: uppercase; letter-spacing: .03em; }
