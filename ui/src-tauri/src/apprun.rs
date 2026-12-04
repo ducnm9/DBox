@@ -99,6 +99,12 @@ pub struct ExeInfo {
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+/// Bộ chạy hiện tại có DirectX 10/11 (Wine CrossOver + DXMT) không. Không có thì cảnh báo app D3D11.
+static DX11_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_dx11_supported(ok: bool) {
+    DX11_OK.store(ok, Ordering::Relaxed);
+}
 static RUNS: Mutex<Vec<Run>> = Mutex::new(Vec::new());
 
 /// Đánh dấu DBox sắp tự đóng app này (mã thoát sau đó không coi là lỗi).
@@ -324,10 +330,16 @@ pub fn inspect_exe(path: &Path) -> Option<ExeInfo> {
 /// Lưu ý sẵn từ file .exe (trước khi chạy), dựa trên giới hạn đã đo.
 fn exe_findings(info: &ExeInfo) -> Vec<Finding> {
     let mut v = vec![];
-    if info.graphics.iter().any(|d| d == "d3d11.dll" || d == "d3d12.dll" || d == "d3d10.dll" || d == "d3d10_1.dll") {
+    let d3d10_11 = info.graphics.iter().any(|d| d == "d3d11.dll" || d == "d3d10.dll" || d == "d3d10_1.dll");
+    let d3d12 = info.graphics.iter().any(|d| d == "d3d12.dll");
+    if d3d12 || (d3d10_11 && !DX11_OK.load(Ordering::Relaxed)) {
         v.push(Finding {
             kind: "dx11".into(),
-            message: "App dùng DirectX 10/11/12: bản Wine hiện tại chưa hỗ trợ (chỉ đạt mức 9_3), có thể không chạy hoặc crash.".into(),
+            message: if d3d12 {
+                "App dùng DirectX 12: chưa hỗ trợ (DXMT chỉ có DirectX 10/11), có thể không chạy hoặc crash.".into()
+            } else {
+                "App dùng DirectX 10/11: bộ chạy Wine Staging chưa hỗ trợ (chỉ mức 9_3). Hãy đổi sang bộ chạy CrossOver + DXMT trong Start menu.".into()
+            },
             detail: format!("import: {}", info.graphics.join(", ")),
         });
     }
@@ -467,9 +479,17 @@ pub fn launch(
     let mut env: Vec<(String, String)> = vec![];
     for (k, def) in [("WINEDEBUG", Some("err+all,fixme-all")), ("MVK_CONFIG_LOG_LEVEL", Some("1")), ("WINEDLLOVERRIDES", None), ("WINE_D3D_CONFIG", None)] {
         let forced = if k == "WINEDEBUG" { diag_debug.clone() } else { None };
-        let v = forced.or_else(|| extra_env.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone()))
+        let mut v = forced.or_else(|| extra_env.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone()))
             .or_else(|| std::env::var(k).ok())
             .or_else(|| def.map(String::from));
+        if k == "WINEDLLOVERRIDES" {
+            // Tắt winemenubuilder: mặc định nó tạo app giả trong ~/Applications của Mac mỗi khi
+            // cài app Windows (DBox giữ mọi thứ trong ổ C: ảo).
+            v = Some(match v {
+                Some(x) if !x.is_empty() => format!("{x};winemenubuilder.exe=d"),
+                _ => "winemenubuilder.exe=d".into(),
+            });
+        }
         if let Some(v) = v {
             env.push((k.to_string(), v));
         }
@@ -611,8 +631,17 @@ pub fn launch(
         }
         done.store(true, Ordering::Relaxed);
         let code = status.and_then(|s| s.code());
+        // Chính tiến trình Wine bị macOS dừng bằng tín hiệu (vd SIGSEGV 11: mã thoát 139 trong
+        // shell). Gặp ở Wine CrossOver khi chạy .exe nằm ngoài mọi ổ đĩa ảo.
+        let signal = {
+            use std::os::unix::process::ExitStatusExt;
+            status.and_then(|s| s.signal())
+        };
         let findings = found.lock().map(|g| g.clone()).unwrap_or_default();
-        let crashed = findings.iter().any(|f| f.kind == "crash" || f.kind == "missing_api");
+        let closed = RUNS.lock().ok().and_then(|r| r.iter().find(|r| r.id == id).map(|r| r.closed_by_dbox)).unwrap_or(false);
+        // SIGKILL (9) / SIGTERM (15) thường là do DBox hoặc người dùng tắt app: không coi là crash.
+        let wine_crash = signal.filter(|s| !closed && !matches!(s, 9 | 15));
+        let crashed = wine_crash.is_some() || findings.iter().any(|f| f.kind == "crash" || f.kind == "missing_api");
         let missing_dll = findings
             .iter()
             .any(|f| f.kind == "missing_dll" || f.kind == "missing_mono" || f.kind == "broken_prefix");
@@ -627,6 +656,14 @@ pub fn launch(
             } else {
                 State::Exited
             };
+            if let Some(sig) = wine_crash {
+                let name = match sig { 4 => "SIGILL", 6 => "SIGABRT", 10 => "SIGBUS", 11 => "SIGSEGV", _ => "" };
+                r.findings.push(Finding {
+                    kind: "wine_crash".into(),
+                    message: format!("Wine bị dừng đột ngột (tín hiệu {sig} {name}). Nếu file .exe nằm ngoài ổ C: ảo, hãy thả nó vào DBox để chép vào."),
+                    detail: String::new(),
+                });
+            }
             if r.state == State::Failed && !missing_dll {
                 r.findings.push(Finding {
                     kind: "exit_code".into(),

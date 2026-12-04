@@ -17,6 +17,19 @@ WINE_BACKEND="${WINE_BACKEND:-wine-cx}"
 # ---- Paths -----------------------------------------------------------------
 ROOT_DIR="${ROOT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 RUNTIME_DIR="${RUNTIME_DIR:-$ROOT_DIR/runtime}"
+# ---- Bộ chạy Wine --------------------------------------------------------------
+# staging : Wine Staging (Gcenx), ổ C: ảo runtime/prefix. D3D9 qua OpenGL; KHÔNG có D3D11.
+# cx      : Wine build từ mã nguồn CrossOver (scripts/build-wine-cx.sh) + DXMT (D3D10/11 sang
+#           Metal), ổ C: ảo riêng runtime/prefix-cx. Chọn trong DBox (Start menu) hoặc
+#           DBOX_BACKEND=cx. Lưu ở runtime/backend.
+DBOX_BACKEND="${DBOX_BACKEND:-$(cat "$RUNTIME_DIR/backend" 2>/dev/null || echo staging)}"
+CX_WINE="$(ls -d "$RUNTIME_DIR"/wine-cx-*/bin/wine 2>/dev/null | sort -V | tail -1)"
+if [[ "$DBOX_BACKEND" == cx && -n "$CX_WINE" ]]; then
+  WINEPREFIX="${WINEPREFIX:-$RUNTIME_DIR/prefix-cx}"
+  WINE_BIN="${WINE_BIN:-$CX_WINE}"
+else
+  DBOX_BACKEND=staging
+fi
 WINEPREFIX="${WINEPREFIX:-$RUNTIME_DIR/prefix}"   # ổ C: ảo
 DL_DIR="${DL_DIR:-$ROOT_DIR/dl}"                  # cache cài đặt (Garena, game...)
 LOG_DIR="${LOG_DIR:-$ROOT_DIR/log}"

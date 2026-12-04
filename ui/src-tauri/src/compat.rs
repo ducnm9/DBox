@@ -42,6 +42,21 @@ struct Row {
     secs: u64,
 }
 
+/// File .exe nằm ngoài ổ C: ảo: chép vào C:\dbox-tests\ (Wine CrossOver crash khi chạy .exe nằm
+/// ngoài mọi ổ đĩa ảo, và DBox đã gỡ ổ Z: trỏ tới cả ổ cứng Mac). Trả đường dẫn để chạy.
+fn stage_into_prefix(prefix: &Path, target: &str) -> String {
+    let p = Path::new(target);
+    if !p.is_absolute() || p.starts_with(prefix.join("drive_c")) || !target.to_ascii_lowercase().ends_with(".exe") {
+        return target.to_string();
+    }
+    let dir = prefix.join("drive_c/dbox-tests");
+    let _ = std::fs::create_dir_all(&dir);
+    let dest = dir.join(p.file_name().unwrap_or_default());
+    let ok = Command::new("/bin/cp").arg("-c").arg(p).arg(&dest).status().map(|s| s.success()).unwrap_or(false)
+        || std::fs::copy(p, &dest).is_ok();
+    if ok { dest.display().to_string() } else { target.to_string() }
+}
+
 fn parse(text: &str, root: &Path) -> Vec<Row> {
     text.lines()
         .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
@@ -96,7 +111,10 @@ pub fn run(list: &Path, out: Option<&Path>, root: &Path, wine: &Path, prefix: &P
             return 1;
         }
     };
-    let rows = parse(&text, root);
+    let mut rows = parse(&text, root);
+    for r in rows.iter_mut() {
+        r.target = stage_into_prefix(prefix, &r.target);
+    }
     let mut outf = out.and_then(|p| std::fs::File::create(p).ok());
     let notify: Notify = Arc::new(|_r| {});
     let mut results = vec![];

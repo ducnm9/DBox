@@ -33,6 +33,18 @@ EOF
 }
 set_win_version "$WIN_VERSION"
 
+# Wine tạo sẵn "z: -> /" (cả ổ cứng Mac) khi tạo ổ C: ảo mới: mọi chương trình Windows, hộp
+# thoại mở file và My Computer đều thấy mọi file của người dùng. Gỡ đi. Wine chỉ tạo ổ này một
+# lần (lúc tạo thư mục dosdevices) nên gỡ là hết. File cần dùng thì thả vào DBox (DBox chép vào ổ C:).
+if [[ -L "$WINEPREFIX/dosdevices/z:" && "$(readlink "$WINEPREFIX/dosdevices/z:")" == "/" ]]; then
+  rm "$WINEPREFIX/dosdevices/z:" && log "Đã gỡ ổ Z: (trỏ tới cả ổ cứng Mac)."
+fi
+
+# Bộ chạy CrossOver: cài DXMT (Direct3D 10/11 sang Metal) cho ổ C: ảo mới.
+if [[ "$DBOX_BACKEND" == cx ]]; then
+  bash "$(dirname "$0")/install-dxmt.sh" "$(dirname "$(dirname "$WINE")")" "$WINEPREFIX" || warn "Cài DXMT lỗi"
+fi
+
 # Khi app crash, Wine gọi winedbg; mặc định winedbg mở hộp thoại và CHỜ người dùng bấm.
 # Ở chế độ rootless hộp thoại đó không hiện ra đâu cả, nên app crash trông như bị treo mãi.
 # Tắt hộp thoại: winedbg ghi lỗi rồi kết thúc, app thoát và DBox báo được là đã crash.

@@ -9,8 +9,10 @@ CASES=("$@")
 [ ${#CASES[@]} -eq 0 ] && CASES=(dxtest.exe:d3d9:window dxtest32.exe:d3d9:window dxtest.exe:d3d11:window dxtest32.exe:d3d11:window)
 for c in "${CASES[@]}"; do
   IFS=: read -r exe api mode <<<"$c"
-  log="/tmp/dx-${exe%.exe}-$api-$mode.log"; rm -f "$log"
-  timeout $((SECS + 25)) bash scripts/run-desktop.sh "$PWD/tests/dx/$exe" "$api" --mode "$mode" --seconds "$SECS" --tris "${TRIS:-5000}" --log "Z:${log//\//\\}" >/dev/null 2>&1 &
+  # Ghi log vào ổ C: ảo (DBox gỡ ổ Z: trỏ tới cả ổ cứng Mac).
+  wlog="C:\\users\\Public\\dx-${exe%.exe}-$api-$mode.log"
+  log="$PWD/runtime/prefix/drive_c/users/Public/dx-${exe%.exe}-$api-$mode.log"; rm -f "$log"
+  timeout $((SECS + 25)) bash scripts/run-desktop.sh "$PWD/tests/dx/$exe" "$api" --mode "$mode" --seconds "$SECS" --tris "${TRIS:-5000}" --log "$wlog" >/dev/null 2>&1 &
   # Trong lúc chạy: ghi lại cửa sổ của dxtest (vị trí/cỡ) để xem DBox xử lý thế nào.
   sleep $((SECS / 2 + 3))
   P=$(ps -axo pid=,comm= | awk '/dxtest/{print $1}' | head -1)

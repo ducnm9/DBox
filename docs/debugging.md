@@ -83,8 +83,9 @@ Mỗi mẫu lấy từ dòng log thật hoặc từ mã nguồn Wine 11.21, có 
 | `crash` | `Unhandled page fault` / `Unhandled exception` / `Unhandled stack overflow` / `err:seh:… unable to dispatch exception` | App bị crash |
 | `wine_diag` | `err:winediag:…` (kênh Wine dành cho cảnh báo cấu hình) | Wine cảnh báo: … |
 | `exit_code` | Mã thoát khác 0 | App thoát với mã lỗi N |
+| `wine_crash` | Tiến trình Wine bị dừng bằng tín hiệu (SIGSEGV…), trừ khi DBox tự đóng | Wine bị dừng đột ngột |
 | `no_window` | 30 giây chưa có cửa sổ | Có thể treo hoặc chạy ngầm |
-| `dx11` | File .exe import `d3d10/11/12.dll` | Wine hiện tại chưa hỗ trợ (chỉ mức 9_3) |
+| `dx11` | File .exe import `d3d10/11.dll` khi bộ chạy là Wine Staging, hoặc `d3d12.dll` | Chưa hỗ trợ; gợi ý đổi sang bộ chạy CrossOver + DXMT |
 | `arch32` | File .exe 32-bit | Chậm hơn, D3D9 có thể không ổn định |
 
 **Thêm một lỗi mới:** lấy nguyên văn dòng log Wine, thêm một nhánh trong `match_line`

@@ -6,6 +6,7 @@ mod apprun;
 mod compat;
 mod dlog;
 mod dock;
+mod importer;
 mod orphan;
 mod report;
 
@@ -99,7 +100,35 @@ struct AppStatus {
     root: String,
 }
 
+/// Bộ chạy Wine đang chọn: "staging" (Wine Staging) hoặc "cx" (Wine build từ mã nguồn CrossOver
+/// + DXMT, có D3D10/11). Lưu ở runtime/backend; DBOX_BACKEND ghi đè. Giống scripts/config.sh.
+fn backend() -> String {
+    let b = std::env::var("DBOX_BACKEND")
+        .ok()
+        .or_else(|| std::fs::read_to_string(repo_root().join("runtime/backend")).ok())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    if b == "cx" && cx_wine().is_some() { "cx".into() } else { "staging".into() }
+}
+
+/// Bản Wine CrossOver mới nhất đã build (runtime/wine-cx-<phiên bản>/bin/wine).
+fn cx_wine() -> Option<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(repo_root().join("runtime"))
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().map(|n| n.to_string_lossy().starts_with("wine-cx-")).unwrap_or(false))
+        .map(|p| p.join("bin/wine"))
+        .filter(|p| p.exists())
+        .collect();
+    v.sort();
+    v.pop()
+}
+
 fn wine_bin() -> Option<PathBuf> {
+    if backend() == "cx" {
+        return cx_wine();
+    }
     let local = repo_root().join("runtime/wine-staging/Wine Staging.app/Contents/Resources/wine/bin");
     for n in ["wine64", "wine"] {
         let p = local.join(n);
@@ -121,7 +150,43 @@ fn wine_bin() -> Option<PathBuf> {
 }
 
 fn prefix_dir() -> PathBuf {
-    repo_root().join("runtime/prefix")
+    repo_root().join(if backend() == "cx" { "runtime/prefix-cx" } else { "runtime/prefix" })
+}
+
+#[derive(Serialize)]
+struct BackendInfo {
+    current: String,
+    /// Có bản Wine CrossOver đã build để chuyển sang không.
+    cx_available: bool,
+}
+
+#[tauri::command]
+fn get_backend() -> BackendInfo {
+    BackendInfo { current: backend(), cx_available: cx_wine().is_some() }
+}
+
+/// Đổi bộ chạy. Chỉ đổi khi không còn chương trình Windows nào chạy (hai bộ dùng hai ổ C: ảo
+/// khác nhau; app đang chạy thuộc ổ C: ảo cũ).
+#[tauri::command]
+fn set_backend(name: String) -> Result<BackendInfo, String> {
+    if name != "staging" && name != "cx" {
+        return Err(format!("Bộ chạy lạ: {name}"));
+    }
+    if name == "cx" && cx_wine().is_none() {
+        return Err("Chưa build Wine CrossOver (scripts/build-wine-cx.sh).".into());
+    }
+    let running = dock::user_programs();
+    if !running.is_empty() {
+        return Err(format!("Hãy đóng các chương trình Windows trước: {}", running.join(", ")));
+    }
+    std::fs::write(repo_root().join("runtime/backend"), &name).map_err(|e| e.to_string())?;
+    dlog::info("backend", &format!("đổi bộ chạy sang {name} (ổ C: ảo {})", prefix_dir().display()));
+    // Ổ C: ảo của bộ mới cũng không được thấy cả ổ cứng Mac, và không mở hộp thoại crash.
+    std::thread::spawn(|| {
+        ensure_prefix_isolation();
+        ensure_crash_config();
+    });
+    Ok(get_backend())
 }
 
 #[tauri::command]
@@ -137,9 +202,15 @@ fn app_status() -> AppStatus {
 struct AppEntry {
     key: String,
     name: String,
-    kind: String,   // "builtin" | "catalog"
+    kind: String,   // "builtin" | "catalog" | "desktop"
     installed: bool,
     launch: String, // tham số truyền cho open_app
+    /// Tham số thêm cho lệnh (vd shortcut: start C:\...\x.lnk).
+    args: Vec<String>,
+    /// Coi cửa sổ của mọi tiến trình Windows mới là của lần chạy này (shortcut, trình cài đặt).
+    loose: bool,
+    /// Loại icon cho desktop: "" | "lnk" | "exe" | "folder".
+    icon: String,
 }
 
 const BUILTINS: &[(&str, &str)] = &[
@@ -163,6 +234,9 @@ fn list_apps() -> Vec<AppEntry> {
             kind: "builtin".into(),
             installed: true,
             launch: cmd.to_string(),
+            args: vec![],
+            loose: false,
+            icon: String::new(),
         })
         .collect();
 
@@ -191,8 +265,31 @@ fn list_apps() -> Vec<AppEntry> {
                 kind: "catalog".into(),
                 installed,
                 launch,
+                args: vec![],
+                loose: false,
+                icon: String::new(),
             });
         }
+    }
+    // Icon từ Desktop của Windows: shortcut do trình cài đặt tạo, .exe, thư mục người dùng thả vào.
+    // Bỏ mục trùng tên với icon có sẵn (vd Notepad.lnk, Firefox.lnk do trình cài Firefox tạo).
+    // "My Computer" là tên hiển thị của File Manager trên desktop.
+    let mut known: std::collections::HashSet<String> = v.iter().map(|a| a.name.to_lowercase()).collect();
+    known.insert("my computer".into());
+    for (name, l, icon) in importer::desktop_items(&prefix_dir()) {
+        if !known.insert(name.to_lowercase()) {
+            continue;
+        }
+        v.push(AppEntry {
+            key: format!("desktop:{}:{}", l.target, l.args.join(" ")),
+            name,
+            kind: "desktop".into(),
+            installed: true,
+            launch: l.target,
+            args: l.args,
+            loose: l.loose,
+            icon: icon.into(),
+        });
     }
     v
 }
@@ -248,20 +345,29 @@ fn open_desktop() -> Result<(), String> {
 }
 
 #[tauri::command]
-fn open_app(app: tauri::AppHandle, target: String, name: Option<String>, diag: Option<String>) -> Result<u64, String> {
+fn open_app(
+    app: tauri::AppHandle,
+    target: String,
+    name: Option<String>,
+    diag: Option<String>,
+    args: Option<Vec<String>>,
+    loose: Option<bool>,
+) -> Result<u64, String> {
     let name = name.unwrap_or_else(|| target.clone());
-    start_app(app, &name, &target, &[], diag.as_deref()).map_err(|e| {
+    let args = args.unwrap_or_default();
+    start_app(app, &name, &target, &args, diag.as_deref(), loose.unwrap_or(false)).map_err(|e| {
         dlog::error("open_app", &format!("không mở được '{name}' ({target}): {e}"));
         e
     })
 }
 
 /// Mở app và theo dõi nó (log, lỗi, cửa sổ). target: lệnh có sẵn của Wine hoặc đường dẫn .exe.
-fn start_app(app: tauri::AppHandle, name: &str, target: &str, args: &[String], diag: Option<&str>) -> Result<u64, String> {
+fn start_app(app: tauri::AppHandle, name: &str, target: &str, args: &[String], diag: Option<&str>, loose: bool) -> Result<u64, String> {
     if target.trim().is_empty() {
         return Err("App này chưa được cài.".into());
     }
     let wine = wine_bin().ok_or("Chưa cài Wine.")?;
+    apprun::set_dx11_supported(backend() == "cx");
     // Có cửa sổ khi taskbar (dock.rs) thấy cửa sổ cùng pid, hoặc cùng tên file .exe
     // (launcher thường mở game ở tiến trình con; lệnh có sẵn chạy qua start.exe). Chỉ tính
     // cửa sổ của tiến trình MỚI: một bản khác của cùng app có thể đang mở sẵn.
@@ -269,7 +375,8 @@ fn start_app(app: tauri::AppHandle, name: &str, target: &str, args: &[String], d
     let has_window: apprun::HasWindow = std::sync::Arc::new(move |pid, exe| {
         let names = apprun::window_exe_names(exe);
         dock::tasks().iter().any(|t| {
-            t.pid() == pid || (!before.contains(&t.pid()) && names.contains(&t.exe().to_ascii_lowercase()))
+            t.pid() == pid
+                || (!before.contains(&t.pid()) && (loose || names.contains(&t.exe().to_ascii_lowercase())))
         })
     });
     let notify: apprun::Notify = std::sync::Arc::new(move |r: &apprun::Run| {
@@ -318,12 +425,28 @@ fn watch_orphans(app: tauri::AppHandle) {
         if now != last {
             if !now.is_empty() {
                 let names: Vec<String> = now.iter().map(|o| format!("{} (pid {})", o.exe, o.pid)).collect();
-                dlog::warn("orphan", &format!("wineserver không chạy nhưng còn tiến trình: {}", names.join(", ")));
+                dlog::warn("orphan", &format!("tiến trình mồ côi (wineserver của chúng đã dừng): {}", names.join(", ")));
             }
             let _ = app.emit("wine-orphans", &now);
             last = now;
         }
     }
+}
+
+/// Người dùng thả file/thư mục vào DBox: chép vào ổ C: ảo, trả việc cần làm tiếp cho từng mục.
+#[tauri::command]
+async fn import_drop(paths: Vec<String>) -> Vec<Result<importer::Imported, String>> {
+    let prefix = prefix_dir();
+    paths
+        .iter()
+        .take(20)
+        .map(|p| {
+            importer::import(&prefix, Path::new(p)).map_err(|e| {
+                dlog::error("import", &format!("{p}: {e}"));
+                e
+            })
+        })
+        .collect()
 }
 
 /// Các lần chạy app gần đây (mới nhất trước), kèm lỗi phát hiện được.
@@ -342,6 +465,35 @@ fn open_log(path: String) -> Result<(), String> {
         return Err("Đường dẫn không nằm trong thư mục log của DBox.".into());
     }
     Command::new("open").args(["-a", "Console"]).arg(&p).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Không cho ổ C: ảo nhìn thấy cả ổ cứng Mac: gỡ mọi ổ đĩa ảo trỏ tới "/" hoặc cả thư mục nhà.
+/// Wine tạo sẵn "z: -> /" khi tạo ổ C: ảo mới (dlls/ntdll/unix/server.c), nên mọi chương trình
+/// Windows (và hộp thoại mở file, My Computer) đọc/ghi được mọi file của người dùng. File người
+/// dùng muốn dùng thì thả vào DBox: DBox chép nó vào ổ C: ảo (xem import_drop).
+/// Lưu ý: Wine không phải hộp cát bảo mật; chương trình cố tình vẫn có thể gọi thẳng hệ thống
+/// qua đường dẫn \\?\unix\. Việc này bỏ đường truy cập thông thường, không thay cho sandbox.
+pub(crate) fn ensure_prefix_isolation() -> Vec<String> {
+    let mut removed = vec![];
+    let home = std::env::var("HOME").unwrap_or_default();
+    let dir = prefix_dir().join("dosdevices");
+    let Ok(rd) = std::fs::read_dir(&dir) else { return removed };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        // Chỉ xét ổ đĩa dạng "x:" (bỏ "c:", và thiết bị thô "x::" do mountmgr tạo).
+        if name.len() != 2 || !name.ends_with(':') || name == "c:" {
+            continue;
+        }
+        let Ok(target) = std::fs::read_link(e.path()) else { continue };
+        let t = target.to_string_lossy().trim_end_matches('/').to_string();
+        if t.is_empty() || t == home.trim_end_matches('/') {
+            if std::fs::remove_file(e.path()).is_ok() {
+                dlog::info("prefix", &format!("đã gỡ ổ {name} (trỏ tới {})", target.display()));
+                removed.push(name);
+            }
+        }
+    }
+    removed
 }
 
 /// Tắt hộp thoại crash của winedbg trong ổ C: ảo (nếu chưa tắt). Khi bật, app crash sẽ treo
@@ -553,6 +705,8 @@ fn main() {
             eprintln!("Chưa cài Wine.");
             std::process::exit(2);
         };
+        apprun::set_dx11_supported(backend() == "cx");
+        eprintln!("Bộ chạy: {} ({})", backend(), wine.display());
         let code = compat::run(&list, out.as_deref(), &repo_root(), &wine, &prefix_dir(), &script("run-desktop.sh"));
         std::process::exit(code);
     }
@@ -566,9 +720,23 @@ fn main() {
         .setup(|_app| {
             dock::start(_app.handle().clone());
             dlog::info("dbox", &format!("khởi động DBox {} (ổ C: ảo {})", env!("CARGO_PKG_VERSION"), prefix_dir().display()));
-            std::thread::spawn(ensure_crash_config);
+            std::thread::spawn(|| {
+                ensure_prefix_isolation();
+                ensure_crash_config();
+            });
             let h = _app.handle().clone();
             std::thread::spawn(move || watch_orphans(h));
+            // Chỉ bản dev: DBOX_AUTODROP="đường dẫn;đường dẫn" giả lập thả file vào DBox (đi qua
+            // đúng luồng của giao diện: sự kiện "debug-drop" -> handleDrop trong main.js).
+            #[cfg(debug_assertions)]
+            if let Ok(spec) = std::env::var("DBOX_AUTODROP") {
+                let h = _app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(5));
+                    let paths: Vec<String> = spec.split(';').filter(|x| !x.trim().is_empty()).map(String::from).collect();
+                    let _ = h.emit("debug-drop", paths);
+                });
+            }
             // Chỉ bản dev: DBOX_AUTORUN="tên|exe|tham số;tên|exe|tham số" tự mở app khi khởi
             // động, để kiểm thử luồng báo lỗi mà không cần thao tác chuột.
             #[cfg(debug_assertions)]
@@ -580,7 +748,7 @@ fn main() {
                         let mut p = item.splitn(3, '|');
                         let (n, exe) = (p.next().unwrap_or("app"), p.next().unwrap_or(""));
                         let args: Vec<String> = p.next().unwrap_or("").split_whitespace().map(String::from).collect();
-                        let _ = start_app(h.clone(), n, exe, &args, None);
+                        let _ = start_app(h.clone(), n, exe, &args, None, false);
                         std::thread::sleep(Duration::from_millis(500));
                     }
                 });
@@ -599,6 +767,9 @@ fn main() {
             wine_windows,
             recent_runs,
             open_log,
+            import_drop,
+            get_backend,
+            set_backend,
             export_report,
             ui_log,
             kill_orphans,

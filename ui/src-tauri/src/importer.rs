@@ -1,0 +1,347 @@
+// Thả file/thư mục vào DBox: chép vào ổ C: ảo rồi chạy (DBox không cho ổ C: ảo nhìn thấy ổ cứng
+// Mac, nên file người dùng muốn dùng phải được chép vào).
+//
+//   file cài (setup/install/installer.exe, .msi)  -> C:\users\<user>\Downloads\DBox\  rồi chạy
+//   .exe thường (app không cần cài)              -> Desktop của Windows (thành icon) rồi chạy
+//   .zip                                          -> giải nén vào Downloads\DBox\<tên>\; chạy file
+//                                                    cài / .exe duy nhất bên trong, không thì mở thư mục
+//   thư mục                                       -> Desktop của Windows; có file cài thì chạy nó
+//
+// Chép bằng `cp -c` (nhân bản APFS: tức thì, không tốn thêm dung lượng khi cùng ổ đĩa).
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::Serialize;
+
+/// Việc cần làm sau khi chép: mở gì, với tham số nào.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Launch {
+    pub name: String,
+    /// Lệnh có sẵn của Wine (vd "msiexec", "winefile") hoặc đường dẫn Unix tới .exe.
+    pub target: String,
+    pub args: Vec<String>,
+    /// Coi cửa sổ của MỌI tiến trình Windows mới là của lần chạy này. Dùng cho trình cài đặt:
+    /// nhiều trình cài (Inno Setup, NSIS) mở cửa sổ ở một tiến trình con khác tên.
+    pub loose: bool,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Imported {
+    pub source: String,
+    /// installer | msi | app | zip | folder | unsupported
+    pub kind: String,
+    /// Đường dẫn trong ổ C: ảo (Unix) và dạng Windows (C:\...).
+    pub dest: String,
+    pub win_path: String,
+    pub launch: Option<Launch>,
+    pub message: String,
+}
+
+fn user_dir(prefix: &Path) -> PathBuf {
+    let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
+    prefix.join("drive_c/users").join(user)
+}
+
+/// Đường dẫn Unix trong drive_c -> dạng Windows "C:\...". None nếu nằm ngoài ổ C:.
+pub fn to_windows(prefix: &Path, p: &Path) -> Option<String> {
+    let rel = p.strip_prefix(prefix.join("drive_c")).ok()?;
+    let s = rel.to_string_lossy().replace('/', "\\");
+    Some(format!("C:\\{s}"))
+}
+
+fn is_installer_name(stem: &str) -> bool {
+    let s = stem.to_ascii_lowercase();
+    ["setup", "install", "installer", "cai-dat", "caidat"].iter().any(|k| s.contains(k))
+}
+
+/// Dấu hiệu của các bộ tạo trình cài đặt phổ biến, tìm trong phần đầu file .exe.
+/// Kiểm chứng: Notepad++ (NSIS) có "NullsoftInst", Firefox (7-Zip SFX) có "7zS.sfx".
+const INSTALLER_MARKS: &[&[u8]] = &[
+    b"NullsoftInst",          // NSIS
+    b"Inno Setup Setup Data", // Inno Setup
+    b"InstallShield",
+    b".wixburn",              // WiX Burn bundle
+    b"7zS.sfx",               // 7-Zip SFX (vd trình cài Firefox)
+    b"7zSD.sfx",
+    b"Setup Factory",
+    b"InstallAware",
+    b"SquirrelSetup",
+];
+
+/// Có phải trình cài đặt không: theo tên file, hoặc dấu hiệu trong 4 MB đầu.
+pub fn looks_like_installer(p: &Path) -> bool {
+    if is_installer_name(&stem_of(p)) {
+        return true;
+    }
+    use std::io::Read;
+    let Ok(f) = std::fs::File::open(p) else { return false };
+    let mut buf = Vec::new();
+    if f.take(4 * 1024 * 1024).read_to_end(&mut buf).is_err() {
+        return false;
+    }
+    INSTALLER_MARKS.iter().any(|m| buf.windows(m.len()).any(|w| w == *m))
+}
+
+fn ext_of(p: &Path) -> String {
+    p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
+}
+
+fn stem_of(p: &Path) -> String {
+    p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into())
+}
+
+/// Tên đích chưa tồn tại: "x.exe", rồi "x (2).exe", "x (3).exe"...
+fn unique(dir: &Path, name: &str) -> PathBuf {
+    let p = dir.join(name);
+    if !p.exists() {
+        return p;
+    }
+    let path = Path::new(name);
+    let (stem, ext) = (stem_of(path), path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default());
+    (2..1000).map(|i| dir.join(format!("{stem} ({i}){ext}"))).find(|p| !p.exists()).unwrap_or(p)
+}
+
+/// Chép (nhân bản APFS nếu được, không thì chép thường). Không đi theo symlink.
+fn copy(src: &Path, dest: &Path) -> Result<(), String> {
+    if let Some(d) = dest.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    let try_cp = |clone: bool| {
+        let mut c = Command::new("/bin/cp");
+        if clone {
+            c.arg("-c");
+        }
+        c.arg("-R").arg(src).arg(dest).output()
+    };
+    match try_cp(true) {
+        Ok(o) if o.status.success() => Ok(()),
+        _ => match try_cp(false) {
+            Ok(o) if o.status.success() => Ok(()),
+            Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+            Err(e) => Err(e.to_string()),
+        },
+    }
+}
+
+/// Các .exe trong thư mục (sâu tối đa 2 cấp), file cài đứng trước.
+fn exes_in(dir: &Path) -> Vec<PathBuf> {
+    fn walk(d: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_symlink() {
+                continue;
+            }
+            if p.is_dir() && depth > 0 {
+                walk(&p, depth - 1, out);
+            } else if ext_of(&p) == "exe" {
+                out.push(p);
+            }
+        }
+    }
+    let mut v = vec![];
+    walk(dir, 2, &mut v);
+    v.sort_by_key(|p| (!is_installer_name(&stem_of(p)), p.components().count(), p.clone()));
+    v
+}
+
+fn run_exe(p: &Path, loose: bool) -> Launch {
+    Launch { name: stem_of(p), target: p.display().to_string(), args: vec![], loose }
+}
+
+/// Mở một thư mục trong ổ C: ảo bằng trình quản lý file của Wine.
+fn open_folder(prefix: &Path, p: &Path) -> Option<Launch> {
+    Some(Launch { name: format!("Thư mục {}", stem_of(p)), target: "winefile".into(), args: vec![to_windows(prefix, p)?], loose: false })
+}
+
+/// Sau khi chép/giải nén một thư mục: chạy file cài, hoặc .exe duy nhất, không thì mở thư mục.
+fn launch_for_dir(prefix: &Path, dir: &Path) -> (Option<Launch>, String) {
+    let exes = exes_in(dir);
+    if let Some(i) = exes.iter().find(|p| looks_like_installer(p)) {
+        return (Some(run_exe(i, true)), format!("Chạy trình cài đặt {}", i.file_name().unwrap_or_default().to_string_lossy()));
+    }
+    if exes.len() == 1 {
+        return (Some(run_exe(&exes[0], false)), format!("Chạy {}", exes[0].file_name().unwrap_or_default().to_string_lossy()));
+    }
+    (open_folder(prefix, dir), format!("Có {} file .exe: mở thư mục để chọn", exes.len()))
+}
+
+/// Nhập một đường dẫn được thả vào DBox.
+pub fn import(prefix: &Path, src: &Path) -> Result<Imported, String> {
+    let meta = std::fs::symlink_metadata(src).map_err(|e| format!("Không đọc được {}: {e}", src.display()))?;
+    if meta.file_type().is_symlink() {
+        return import(prefix, &std::fs::canonicalize(src).map_err(|e| e.to_string())?);
+    }
+    let name = src.file_name().map(|s| s.to_string_lossy().to_string()).ok_or("Tên file lạ")?;
+    let home = user_dir(prefix);
+    let inbox = home.join("Downloads/DBox");
+    let desktop = home.join("Desktop");
+    let ext = ext_of(src);
+    let source = src.display().to_string();
+
+    let (kind, dest, launch, message) = if meta.is_dir() {
+        let dest = unique(&desktop, &name);
+        copy(src, &dest)?;
+        let (l, m) = launch_for_dir(prefix, &dest);
+        // Thư mục không có file cài: để trên Desktop làm icon, không tự mở.
+        let l = if l.as_ref().map(|l| l.loose).unwrap_or(false) { l } else { None };
+        ("folder", dest, l, if m.starts_with("Chạy trình cài") { m } else { "Đã thêm thư mục vào màn hình".into() })
+    } else if ext == "msi" {
+        let dest = unique(&inbox, &name);
+        copy(src, &dest)?;
+        let w = to_windows(prefix, &dest).ok_or("đích nằm ngoài ổ C:")?;
+        let l = Launch { name: stem_of(src), target: "msiexec".into(), args: vec!["/i".into(), w], loose: true };
+        ("msi", dest, Some(l), "Chạy trình cài đặt .msi".into())
+    } else if ext == "exe" {
+        if looks_like_installer(src) {
+            let dest = unique(&inbox, &name);
+            copy(src, &dest)?;
+            let l = run_exe(&dest, true);
+            ("installer", dest, Some(l), "Chạy trình cài đặt".into())
+        } else {
+            let dest = unique(&desktop, &name);
+            copy(src, &dest)?;
+            let l = run_exe(&dest, false);
+            ("app", dest, Some(l), "Đã thêm vào màn hình và mở".into())
+        }
+    } else if ext == "zip" {
+        let dest = unique(&inbox, &stem_of(src));
+        std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+        let ok = Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(src).arg(&dest).status().map(|s| s.success()).unwrap_or(false);
+        if !ok {
+            return Err(format!("Không giải nén được {name}"));
+        }
+        let (l, m) = launch_for_dir(prefix, &dest);
+        ("zip", dest, l, m)
+    } else {
+        let msg = format!("{name}: DBox chỉ nhận file .exe, .msi, .zip hoặc thư mục.");
+        return Ok(Imported { source, kind: "unsupported".into(), dest: String::new(), win_path: String::new(), launch: None, message: msg });
+    };
+    crate::dlog::info("import", &format!("{kind}: {} -> {}", src.display(), dest.display()));
+    Ok(Imported {
+        source,
+        kind: kind.into(),
+        win_path: to_windows(prefix, &dest).unwrap_or_default(),
+        dest: dest.display().to_string(),
+        launch,
+        message,
+    })
+}
+
+/// Icon trên desktop DBox lấy từ Desktop của Windows (của người dùng và Public): shortcut
+/// (.lnk do trình cài đặt tạo), .exe, thư mục. (tên hiển thị, Launch, loại)
+pub fn desktop_items(prefix: &Path) -> Vec<(String, Launch, &'static str)> {
+    let mut v = vec![];
+    for dir in [user_dir(prefix).join("Desktop"), prefix.join("drive_c/users/Public/Desktop")] {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let mut entries: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for p in entries {
+            let n = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            if n.starts_with('.') || n.eq_ignore_ascii_case("desktop.ini") {
+                continue;
+            }
+            match ext_of(&p).as_str() {
+                // start.exe mở shortcut: chương trình thật chạy ở tiến trình khác => loose.
+                "lnk" => {
+                    if let Some(w) = to_windows(prefix, &p) {
+                        v.push((stem_of(&p), Launch { name: stem_of(&p), target: "start".into(), args: vec![w], loose: true }, "lnk"));
+                    }
+                }
+                "exe" => v.push((stem_of(&p), run_exe(&p, false), "exe")),
+                _ if p.is_dir() => {
+                    if let Some(l) = open_folder(prefix, &p) {
+                        v.push((n.clone(), l, "folder"));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake_prefix() -> PathBuf {
+        let p = std::env::temp_dir().join(format!("dbox-import-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(user_dir(&p).join("Desktop")).unwrap();
+        p
+    }
+
+    #[test]
+    fn nhan_dien_trinh_cai_dat_that() {
+        // File thật trong dl/ (bỏ qua nếu không có).
+        let dl = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dl");
+        for (f, want) in [("notepadpp.exe", true), ("firefox.exe", true)] {
+            let p = dl.join(f);
+            if p.exists() {
+                assert_eq!(looks_like_installer(&p), want, "{f}");
+            }
+        }
+        let dx = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/dx/dxtest.exe");
+        if dx.exists() {
+            assert!(!looks_like_installer(&dx), "dxtest.exe không phải trình cài");
+        }
+    }
+
+    #[test]
+    fn duong_dan_windows() {
+        let p = Path::new("/x/prefix");
+        assert_eq!(to_windows(p, Path::new("/x/prefix/drive_c/users/a/Desktop/b.exe")).as_deref(), Some("C:\\users\\a\\Desktop\\b.exe"));
+        assert_eq!(to_windows(p, Path::new("/Users/a/b.exe")), None);
+    }
+
+    #[test]
+    fn phan_loai_file_tha_vao() {
+        let pre = fake_prefix();
+        let src = std::env::temp_dir().join(format!("dbox-src-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&src);
+        std::fs::create_dir_all(src.join("Game/data")).unwrap();
+        for f in ["MyApp.exe", "TeamViewer_Setup.exe", "office.msi", "readme.txt", "Game/game.exe", "Game/data/x.dat"] {
+            std::fs::write(src.join(f), b"MZ").unwrap();
+        }
+        std::fs::create_dir_all(src.join("Tool")).unwrap();
+        std::fs::write(src.join("Tool/setup.exe"), b"MZ").unwrap();
+        std::fs::write(src.join("Tool/other.exe"), b"MZ").unwrap();
+
+        let r = import(&pre, &src.join("MyApp.exe")).unwrap();
+        assert_eq!(r.kind, "app");
+        assert!(r.win_path.ends_with("\\Desktop\\MyApp.exe"), "{}", r.win_path);
+        assert!(!r.launch.as_ref().unwrap().loose);
+        // Thả lại cùng file: không ghi đè.
+        let r2 = import(&pre, &src.join("MyApp.exe")).unwrap();
+        assert!(r2.win_path.ends_with("MyApp (2).exe"), "{}", r2.win_path);
+
+        let r = import(&pre, &src.join("TeamViewer_Setup.exe")).unwrap();
+        assert_eq!(r.kind, "installer");
+        assert!(r.win_path.contains("\\Downloads\\DBox\\"), "{}", r.win_path);
+        assert!(r.launch.unwrap().loose);
+
+        let r = import(&pre, &src.join("office.msi")).unwrap();
+        assert_eq!(r.kind, "msi");
+        let l = r.launch.unwrap();
+        assert_eq!((l.target.as_str(), l.args[0].as_str()), ("msiexec", "/i"));
+        assert!(l.args[1].starts_with("C:\\users\\"), "{}", l.args[1]);
+
+        assert_eq!(import(&pre, &src.join("readme.txt")).unwrap().kind, "unsupported");
+
+        // Thư mục game không có file cài: thành icon thư mục, không tự chạy.
+        let r = import(&pre, &src.join("Game")).unwrap();
+        assert_eq!(r.kind, "folder");
+        assert!(r.launch.is_none());
+        assert!(Path::new(&r.dest).join("data/x.dat").exists(), "chép thiếu file con");
+        // Thư mục có setup.exe: chạy file cài.
+        let r = import(&pre, &src.join("Tool")).unwrap();
+        assert!(r.launch.unwrap().target.ends_with("Tool/setup.exe"));
+
+        let items = desktop_items(&pre);
+        let names: Vec<_> = items.iter().map(|(n, _, k)| format!("{n}:{k}")).collect();
+        assert!(names.contains(&"MyApp:exe".to_string()) && names.contains(&"Game:folder".to_string()), "{names:?}");
+        let _ = std::fs::remove_dir_all(&pre);
+        let _ = std::fs::remove_dir_all(&src);
+    }
+}

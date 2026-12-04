@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 const $ = (s) => document.querySelector(s);
 const iconsEl = $("#icons");
@@ -45,7 +46,11 @@ const EMOJI = {
   notepad: "📝", wordpad: "📄", control: "⚙️", wineconsole: "⌨️", taskmgr: "📊", regedit: "🔧",
   firefox: "🦊", "7zip": "🗜", notepadpp: "➕", unikey: "🇻🇳",
 };
-const glyph = (a) => a.key === "winefile" ? SVG.computer : (EMOJI[a.key] || "🪟");
+const glyph = (a) => {
+  if (a.key === "winefile") return SVG.computer;
+  if (a.kind === "desktop") return a.icon === "folder" ? SVG.folder : (a.icon === "lnk" ? "🎮" : "📦");
+  return EMOJI[a.key] || "🪟";
+};
 
 // ---- trạng thái + vẽ desktop ---------------------------------------------
 async function refresh() {
@@ -65,6 +70,27 @@ async function refresh() {
   else setupPanel.classList.add("hidden");
   renderDesktop();
   renderStartMenu();
+  renderBackend();
+}
+
+// ---- Bộ chạy Wine: Wine Staging <-> CrossOver + DXMT (có DirectX 11) -----------
+const BACKEND_NAME = { staging: "Wine Staging", cx: "CrossOver + DXMT (DirectX 11)" };
+async function renderBackend() {
+  const b = await invoke("get_backend").catch(() => null);
+  if (!b) return;
+  $("#backend-label").textContent = "Bộ chạy: " + BACKEND_NAME[b.current];
+  const btn = $("#btn-backend");
+  const other = b.current === "cx" ? "staging" : "cx";
+  btn.classList.toggle("hidden", !b.cx_available);
+  btn.textContent = "Đổi sang " + (other === "cx" ? "CrossOver" : "Wine Staging");
+  btn.onclick = async () => {
+    try {
+      await invoke("set_backend", { name: other });
+      startMenu.classList.add("hidden");
+      toast(`Đã đổi sang ${BACKEND_NAME[other]}. Mỗi bộ chạy có ổ C: ảo riêng.`, 6000);
+      refresh();
+    } catch (e) { toast(String(e), 7000); }
+  };
 }
 
 let selected = null;
@@ -159,7 +185,7 @@ async function launch(a, diag) {
   try {
     if (a.installed) {
       toast(`Đang mở ${a.name}…`);
-      await invoke("open_app", { target: a.launch, name: a.name, diag: diag || null });
+      await invoke("open_app", { target: a.launch, name: a.name, diag: diag || null, args: a.args || [], loose: !!a.loose });
     } else {
       setStatus(`Đang cài ${a.name}…`, "busy");
       toast(`Đang cài ${a.name}…`, 8000);
@@ -330,6 +356,8 @@ listen("app-run", (e) => {
     // Lần chạy đang báo đã ổn (vd cửa sổ ra muộn) hoặc thoát bình thường.
     hideNotice(key);
   }
+  // App vừa thoát (thường là trình cài đặt): làm mới desktop để hiện shortcut nó tạo.
+  if (["exited", "crashed", "failed"].includes(r.state)) refresh();
 });
 
 // ---- Tiến trình Wine mồ côi (wineserver đã chết, app không còn phản hồi) ------
@@ -380,3 +408,33 @@ window.addEventListener("error", (e) => {
 window.addEventListener("unhandledrejection", (e) => {
   invoke("ui_log", { level: "error", msg: `promise: ${e.reason}` }).catch(() => {});
 });
+
+// ---- Thả file vào DBox: chép vào ổ C: ảo rồi cài/chạy -------------------------
+// importer.rs quyết định: file cài -> Downloads\DBox rồi chạy; .exe thường -> Desktop rồi chạy;
+// .zip -> giải nén; thư mục -> Desktop (có file cài thì chạy).
+const dropzone = $("#dropzone");
+getCurrentWebview().onDragDropEvent((e) => {
+  const t = e.payload.type;
+  if (t === "enter" || t === "over") { dropzone.classList.remove("hidden"); return; }
+  dropzone.classList.add("hidden");
+  if (t === "drop" && e.payload.paths?.length) handleDrop(e.payload.paths);
+});
+listen("debug-drop", (e) => handleDrop(e.payload)); // chỉ bản dev (DBOX_AUTODROP)
+
+async function handleDrop(paths) {
+  if (!state.st?.prefix_ready) { toast("Hãy hoàn tất thiết lập trước."); return; }
+  invoke("ui_log", { level: "info", msg: `thả ${paths.length} mục: ${paths.join(" | ")}` }).catch(() => {});
+  toast(`Đang chép ${paths.length} mục vào ổ C: ảo…`, 4000);
+  let results;
+  try { results = await invoke("import_drop", { paths }); }
+  catch (err) { toast("Lỗi: " + err, 6000); return; }
+  await refresh(); // icon mới (app, thư mục) hiện ngay trên desktop
+  for (const r of results) {
+    if (r.Err) { toast("Không nhập được: " + r.Err, 7000); continue; }
+    const it = r.Ok;
+    if (!it.launch) { toast(it.message, 5000); continue; }
+    toast(`${it.message}: ${it.launch.name}`, 4000);
+    invoke("open_app", { target: it.launch.target, name: it.launch.name, args: it.launch.args, loose: it.launch.loose })
+      .catch((err) => toast("Lỗi: " + err, 6000));
+  }
+}

@@ -28,6 +28,14 @@
 
       <div id="ctxmenu" class="ctxmenu hidden"></div>
 
+      <div id="dropzone" class="dropzone hidden">
+        <div class="dz-box">
+          <div class="dz-ico">⬇</div>
+          <div class="dz-title">Thả vào đây để cài hoặc chạy</div>
+          <div class="dz-text">File .exe, .msi, .zip hoặc thư mục. DBox chép vào ổ C: ảo rồi mở.</div>
+        </div>
+      </div>
+
       <div id="quit" class="modal hidden">
         <div class="dialog">
           <div class="dlg-ico">🪟</div>
@@ -41,6 +49,10 @@
       </div>
 
       <div id="startmenu" class="startmenu hidden">
+        <div class="sm-backend">
+          <span id="backend-label">Bộ chạy: …</span>
+          <button id="btn-backend" class="sm-btn sm-btn--small hidden"></button>
+        </div>
         <div class="sm-list" id="sm-list"></div>
         <div class="sm-foot">
           <button id="btn-refresh" class="sm-btn">↻ Làm mới</button>

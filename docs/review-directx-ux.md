@@ -1,5 +1,8 @@
 # Đánh giá DBox: DirectX và tính năng/giao diện (4/12/2026)
 
+> **Cập nhật:** D3D11 đã chạy được với bộ chạy Wine build từ mã nguồn CrossOver + DXMT
+> (xem [wine-crossover.md](wine-crossover.md)). Ổ Z: đã được gỡ; thả file .exe vào DBox đã có.
+
 Máy thử: Apple M1 Max, macOS 27.2.1, Wine Staging 11.21 (bản Gcenx, x86_64 qua Rosetta 2).
 Chương trình thử: `tests/dx/dxtest.c` (tự viết, xem `tests/dx/build.sh`, `tests/dx/run-matrix.sh`).
 Nó vẽ nhiều tam giác xoay, đo fps mỗi giây, tự thoát. Số fps là để so sánh tương đối giữa các
