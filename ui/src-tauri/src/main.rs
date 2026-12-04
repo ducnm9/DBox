@@ -7,6 +7,7 @@ mod compat;
 mod dlog;
 mod dock;
 mod importer;
+mod lnk;
 mod orphan;
 mod report;
 
@@ -368,6 +369,20 @@ fn start_app(app: tauri::AppHandle, name: &str, target: &str, args: &[String], d
     }
     let wine = wine_bin().ok_or("Chưa cài Wine.")?;
     apprun::set_dx11_supported(backend() == "cx");
+    // Tham số tương thích theo loại app (vd tắt GPU cho app dùng CEF).
+    let mut args: Vec<String> = args.to_vec();
+    if Path::new(target).is_absolute() {
+        let (extra, why) = importer::compat_args(Path::new(target));
+        for a in extra {
+            if !args.contains(&a) {
+                args.push(a);
+            }
+        }
+        if let Some(w) = why {
+            dlog::info("compat", &format!("{name}: {w}"));
+        }
+    }
+    let args = &args[..];
     // Có cửa sổ khi taskbar (dock.rs) thấy cửa sổ cùng pid, hoặc cùng tên file .exe
     // (launcher thường mở game ở tiến trình con; lệnh có sẵn chạy qua start.exe). Chỉ tính
     // cửa sổ của tiến trình MỚI: một bản khác của cùng app có thể đang mở sẵn.
@@ -475,6 +490,15 @@ fn open_log(path: String) -> Result<(), String> {
 /// qua đường dẫn \\?\unix\. Việc này bỏ đường truy cập thông thường, không thay cho sandbox.
 pub(crate) fn ensure_prefix_isolation() -> Vec<String> {
     let mut removed = vec![];
+    // Thư mục người dùng phải có thật trong ổ C: ảo (trình cài tạo shortcut vào Desktop; ổ C: ảo
+    // tạo bằng wineboot trực tiếp có thể thiếu). Không tạo symlink ra thư mục thật của Mac.
+    let user = std::env::var("USER").unwrap_or_default();
+    for d in ["Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"] {
+        let p = prefix_dir().join("drive_c/users").join(&user).join(d);
+        if !p.exists() && prefix_dir().join("drive_c/users").exists() {
+            let _ = std::fs::create_dir_all(&p);
+        }
+    }
     let home = std::env::var("HOME").unwrap_or_default();
     let dir = prefix_dir().join("dosdevices");
     let Ok(rd) = std::fs::read_dir(&dir) else { return removed };

@@ -48,6 +48,18 @@ D3D9 32-bit trên bản CrossOver: fps giảm tỉ lệ với số tam giác ở
 ở việc chuyển dữ liệu vẽ 32 sang 64-bit qua OpenGL, không phải ở x87. Ảnh hưởng với game thật
 chưa đo (game thật thường gửi ít dữ liệu mỗi khung hơn bài thử này; ở 200 tam giác vẫn 339 fps).
 
+## Garena / FC Online (4/12/2026)
+
+- Bộ cài `GarenaPC_FCOVN_32837_Installer_20261104.zip` (27,7 GB): thả vào DBox, giải nén 26 GB
+  trong 52 giây, trình cài "Cài đặt FC ONLINE" mở sau 13,7 giây, cài được Garena.
+- **Khung nội dung của Garena đen xì**: Garena nhúng trình duyệt CEF (`gxxcef.exe`), CEF vẽ bằng
+  GPU ở tiến trình riêng rồi chia sẻ texture sang tiến trình hiển thị, việc này không chạy trên
+  Wine/macOS. Chạy với `--disable-gpu --disable-gpu-compositing` thì hiện đủ nội dung. DBox tự
+  thêm hai cờ này cho mọi .exe có `libcef.dll` trong thư mục (`importer::compat_args`).
+- Trình cài chỉ tạo shortcut trong Start Menu; DBox giờ hiện cả shortcut Start Menu trên desktop
+  (đọc .lnk để chạy thẳng file .exe đích, `lnk.rs`).
+- Chưa thử: vào trận FC Online (anti-cheat ACE).
+
 ## Giới hạn đã biết
 
 - **Chạy .exe nằm ngoài mọi ổ đĩa ảo làm Wine CrossOver crash** (SIGSEGV, mã 139). DBox chép file

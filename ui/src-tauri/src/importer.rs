@@ -49,6 +49,54 @@ pub fn to_windows(prefix: &Path, p: &Path) -> Option<String> {
     Some(format!("C:\\{s}"))
 }
 
+/// Đường dẫn Windows "C:\..." -> đường dẫn Unix trong ổ C: ảo. Không phân biệt hoa thường (như
+/// Windows): nếu tên đúng y không có, tìm tên khớp khi bỏ qua hoa thường.
+pub fn from_windows(prefix: &Path, win: &str) -> Option<PathBuf> {
+    let rest = win.strip_prefix("C:\\").or_else(|| win.strip_prefix("c:\\"))?;
+    let mut p = prefix.join("drive_c");
+    for part in rest.split('\\').filter(|s| !s.is_empty()) {
+        let exact = p.join(part);
+        p = if exact.exists() {
+            exact
+        } else {
+            std::fs::read_dir(&p)
+                .ok()?
+                .flatten()
+                .map(|e| e.path())
+                .find(|c| c.file_name().map(|n| n.to_string_lossy().eq_ignore_ascii_case(part)).unwrap_or(false))?
+        };
+    }
+    Some(p)
+}
+
+/// Tham số tương thích cho một .exe, kèm lý do (ghi vào log).
+/// - App nhúng trình duyệt CEF (có libcef.dll trong thư mục của nó, sâu tối đa 3 cấp): tắt GPU
+///   của CEF. Trên Wine/macOS, CEF vẽ bằng GPU ở một tiến trình riêng rồi chia sẻ texture sang
+///   tiến trình hiển thị; việc chia sẻ đó không chạy, nên khung nội dung đen xì. Kiểm chứng:
+///   Garena 2.0.1909 (FC Online) trên Wine CrossOver + DXMT: đen -> hiện đủ nội dung.
+pub fn compat_args(exe: &Path) -> (Vec<String>, Option<String>) {
+    fn has_cef(d: &Path, depth: u32) -> bool {
+        let Ok(rd) = std::fs::read_dir(d) else { return false };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.file_name().map(|n| n.to_string_lossy().eq_ignore_ascii_case("libcef.dll")).unwrap_or(false) {
+                return true;
+            }
+            if depth > 0 && p.is_dir() && !p.is_symlink() && has_cef(&p, depth - 1) {
+                return true;
+            }
+        }
+        false
+    }
+    match exe.parent() {
+        Some(dir) if has_cef(dir, 3) => (
+            vec!["--disable-gpu".into(), "--disable-gpu-compositing".into()],
+            Some("app dùng trình duyệt nhúng CEF: tắt GPU của CEF (tránh khung nội dung đen)".into()),
+        ),
+        _ => (vec![], None),
+    }
+}
+
 fn is_installer_name(stem: &str) -> bool {
     let s = stem.to_ascii_lowercase();
     ["setup", "install", "installer", "cai-dat", "caidat"].iter().any(|k| s.contains(k))
@@ -228,6 +276,52 @@ pub fn import(prefix: &Path, src: &Path) -> Result<Imported, String> {
     })
 }
 
+/// Mở một shortcut: đọc .lnk để chạy thẳng file .exe đích (theo dõi được đúng tiến trình, thêm
+/// được tham số tương thích). Không đọc được thì nhờ start.exe mở (loose: chương trình thật chạy
+/// ở tiến trình khác).
+fn lnk_launch(prefix: &Path, p: &Path) -> Option<Launch> {
+    if let Some(l) = crate::lnk::read(p) {
+        if let Some(exe) = from_windows(prefix, &l.target).filter(|e| e.is_file() && ext_of(e) == "exe") {
+            return Some(Launch { name: stem_of(p), target: exe.display().to_string(), args: crate::lnk::split_args(&l.args), loose: true });
+        }
+    }
+    let w = to_windows(prefix, p)?;
+    Some(Launch { name: stem_of(p), target: "start".into(), args: vec![w], loose: true })
+}
+
+/// Shortcut trong Start Menu (trình cài thường chỉ tạo ở đây, không tạo trên Desktop). Bỏ mục
+/// gỡ cài đặt, hướng dẫn, trang web.
+fn start_menu_items(prefix: &Path) -> Vec<(String, Launch, &'static str)> {
+    fn walk(d: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() && depth > 0 {
+                walk(&p, depth - 1, out);
+            } else if ext_of(&p) == "lnk" {
+                out.push(p);
+            }
+        }
+    }
+    let skip = ["uninstall", "gỡ", "go cai", "remove", "readme", "help", "website", "manual", "hướng dẫn"];
+    let mut files = vec![];
+    for d in [
+        prefix.join("drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs"),
+        user_dir(prefix).join("AppData/Roaming/Microsoft/Windows/Start Menu/Programs"),
+    ] {
+        walk(&d, 3, &mut files);
+    }
+    files.sort();
+    files
+        .into_iter()
+        .filter(|p| {
+            let n = stem_of(p).to_lowercase();
+            !skip.iter().any(|k| n.contains(k))
+        })
+        .filter_map(|p| Some((stem_of(&p), lnk_launch(prefix, &p)?, "lnk")))
+        .collect()
+}
+
 /// Icon trên desktop DBox lấy từ Desktop của Windows (của người dùng và Public): shortcut
 /// (.lnk do trình cài đặt tạo), .exe, thư mục. (tên hiển thị, Launch, loại)
 pub fn desktop_items(prefix: &Path) -> Vec<(String, Launch, &'static str)> {
@@ -242,10 +336,9 @@ pub fn desktop_items(prefix: &Path) -> Vec<(String, Launch, &'static str)> {
                 continue;
             }
             match ext_of(&p).as_str() {
-                // start.exe mở shortcut: chương trình thật chạy ở tiến trình khác => loose.
                 "lnk" => {
-                    if let Some(w) = to_windows(prefix, &p) {
-                        v.push((stem_of(&p), Launch { name: stem_of(&p), target: "start".into(), args: vec![w], loose: true }, "lnk"));
+                    if let Some(l) = lnk_launch(prefix, &p) {
+                        v.push((stem_of(&p), l, "lnk"));
                     }
                 }
                 "exe" => v.push((stem_of(&p), run_exe(&p, false), "exe")),
@@ -258,6 +351,7 @@ pub fn desktop_items(prefix: &Path) -> Vec<(String, Launch, &'static str)> {
             }
         }
     }
+    v.extend(start_menu_items(prefix));
     v
 }
 
