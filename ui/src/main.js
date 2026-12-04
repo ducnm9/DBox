@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ICONS, appIcon } from "./icons.js";
+import "./filemanager.js"; // định nghĩa window.openFileManager
 
 const $ = (s) => document.querySelector(s);
 const iconsEl = $("#icons");
@@ -317,10 +318,9 @@ function renderDesktop() {
   const byKey = Object.fromEntries(state.apps.map((a) => [a.key, a]));
   const add = (el) => iconsEl.appendChild(el);
 
-  const fm = byKey["winefile"];
-  add(makeIcon("My Computer", ICONS.computer, { onOpen: () => launch(fm) }));
+  add(makeIcon("My Computer", ICONS.computer, { onOpen: () => window.openFileManager() }));
   add(makeIcon("Recycle Bin", ICONS.bin, { onOpen: () => toast("Thùng rác trống") }));
-  add(makeIcon("Ổ C:", ICONS.folder, { onOpen: () => invoke("open_c_drive").catch((e) => toast("Lỗi: " + e)) }));
+  add(makeIcon("Ổ C:", ICONS.folder, { onOpen: () => window.openFileManager("C:\\") }));
 
   for (const a of state.apps) {
     if (a.key === "winefile") continue;
@@ -331,6 +331,11 @@ function renderDesktop() {
 function renderStartMenu() {
   const list = $("#sm-list");
   list.innerHTML = "";
+  const fmItem = document.createElement("div");
+  fmItem.className = "sm-item";
+  fmItem.innerHTML = `<span class="e">🖥</span><span>File Manager</span><small></small>`;
+  fmItem.onclick = () => { startMenu.classList.add("hidden"); window.openFileManager(); };
+  list.appendChild(fmItem);
   for (const a of state.apps) {
     const it = document.createElement("div");
     it.className = "sm-item";
@@ -368,7 +373,7 @@ reportViewport();
 
 // Khi đang mở Start menu / hộp thoại / thiết lập: báo dock.rs đừng nâng cửa sổ Windows
 // lên che chúng. Theo dõi class "hidden" nên mọi lớp phủ mới chỉ cần thêm vào danh sách.
-const overlays = ["#startmenu", "#quit", "#setup", "#ctxmenu"].map((s) => document.querySelector(s));
+const overlays = ["#startmenu", "#quit", "#setup", "#ctxmenu", "#winlayer"].map((s) => document.querySelector(s));
 let overlayOpen = null;
 function syncOverlay() {
   const open = overlays.some((el) => !el.classList.contains("hidden"));
