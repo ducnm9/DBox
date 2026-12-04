@@ -187,6 +187,7 @@ fn set_backend(name: String) -> Result<BackendInfo, String> {
         ensure_prefix_isolation();
         ensure_crash_config();
         ensure_vc_runtime_overrides();
+        scan_windowed_configs();
     });
     Ok(get_backend())
 }
@@ -386,7 +387,10 @@ fn start_app(app: tauri::AppHandle, name: &str, target: &str, args: &[String], d
     let args = &args[..];
     // Game cài xong sau lần quét lúc khởi động (vd Garena tải FC Online) cũng được đặt trước khi
     // launcher mở nó (bấm PLAY diễn ra sau khi app này mở).
-    std::thread::spawn(ensure_vc_runtime_overrides);
+    std::thread::spawn(|| {
+        ensure_vc_runtime_overrides();
+        scan_windowed_configs();
+    });
     // Có cửa sổ khi taskbar (dock.rs) thấy cửa sổ cùng pid, hoặc cùng tên file .exe
     // (launcher thường mở game ở tiến trình con; lệnh có sẵn chạy qua start.exe). Chỉ tính
     // cửa sổ của tiến trình MỚI: một bản khác của cùng app có thể đang mở sẵn.
@@ -440,6 +444,8 @@ fn watch_orphans(app: tauri::AppHandle) {
     let mut last: Vec<orphan::Orphan> = vec![];
     loop {
         std::thread::sleep(Duration::from_secs(10));
+        // Game tự ghi lại cấu hình toàn màn hình (vd khi thoát): đặt lại trước lần bấm PLAY sau.
+        enforce_windowed();
         let now = orphan::find(&prefix_dir(), &wine_proc_list());
         if now != last {
             if !now.is_empty() {
@@ -529,6 +535,17 @@ pub(crate) fn ensure_prefix_isolation() -> Vec<String> {
 fn ensure_crash_config() {
     let user_reg = prefix_dir().join("user.reg");
     let txt = std::fs::read_to_string(&user_reg).unwrap_or_default();
+    // Không cho app đổi độ phân giải thật của Mac (app chỉ "tưởng" đã đổi). Game toàn màn hình
+    // đổi chế độ màn hình làm đen màn và xáo trộn cửa sổ của các app Mac khác.
+    if !txt.contains("\"EmulateModeset\"=\"y\"") {
+        if let Some(mut c) = wine_cmd("wine") {
+            let _ = c
+                .args(["reg", "add", "HKCU\\Software\\Wine\\X11 Driver", "/v", "EmulateModeset", "/d", "y", "/f"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
     if txt.contains("\"ShowCrashDialog\"=dword:00000000") {
         return;
     }
@@ -572,6 +589,26 @@ fn ensure_vc_runtime_overrides() {
         dlog::info("compat", &format!("dùng VC++ runtime đi kèm app (native) cho {} (ok={ok})", names.join(", ")));
     }
     let _ = std::fs::remove_file(&file);
+}
+
+/// File cấu hình game cần ép dạng cửa sổ (tìm khi quét ổ C:, xem importer::WINDOWED_RULES).
+static WINDOWED_CONFIGS: std::sync::Mutex<Vec<(PathBuf, &'static str, &'static str)>> = std::sync::Mutex::new(vec![]);
+
+/// Quét lại ổ C: tìm file cấu hình của các game đã biết, rồi đặt chúng về dạng cửa sổ.
+fn scan_windowed_configs() {
+    let found = importer::windowed_configs(&prefix_dir().join("drive_c"));
+    *WINDOWED_CONFIGS.lock().unwrap_or_else(|e| e.into_inner()) = found;
+    enforce_windowed();
+}
+
+/// Đặt lại các file cấu hình đã biết về dạng cửa sổ (chỉ đọc vài file nhỏ: gọi định kỳ được).
+fn enforce_windowed() {
+    let list = WINDOWED_CONFIGS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for (path, key, val) in list {
+        if importer::set_ini_value(&path, key, val) {
+            dlog::info("compat", &format!("ép chạy dạng cửa sổ: {} {key}={val}", path.display()));
+        }
+    }
 }
 
 /// Đã có quyền Accessibility (để gắn cửa sổ Wine vào DBox) chưa.
@@ -785,6 +822,7 @@ fn main() {
                 ensure_prefix_isolation();
                 ensure_crash_config();
                 ensure_vc_runtime_overrides();
+                scan_windowed_configs();
             });
             let h = _app.handle().clone();
             std::thread::spawn(move || watch_orphans(h));

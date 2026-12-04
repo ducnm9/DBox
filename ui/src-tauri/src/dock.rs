@@ -336,6 +336,22 @@ pub(crate) struct Proc {
     pub(crate) exe: String,
 }
 
+/// Tiến trình đang chạy file chương trình của Wine (wine / wine-preloader), bỏ wineserver.
+fn is_wine_binary(pid: i32) -> bool {
+    extern "C" {
+        // libproc (thuộc libSystem): đường dẫn file chương trình của tiến trình.
+        fn proc_pidpath(pid: i32, buf: *mut u8, size: u32) -> i32;
+    }
+    let mut buf = [0u8; 4096];
+    // SAFETY: buf đủ PROC_PIDPATHINFO_MAXSIZE (4*MAXPATHLEN); proc_pidpath ghi tối đa buf.len().
+    let n = unsafe { proc_pidpath(pid, buf.as_mut_ptr(), buf.len() as u32) };
+    if n <= 0 {
+        return false;
+    }
+    let p = String::from_utf8_lossy(&buf[..n as usize]);
+    p.ends_with("/wine") || p.ends_with("/wine64") || p.ends_with("-preloader")
+}
+
 /// Các tiến trình Wine có thể có cửa sổ (bỏ wineserver).
 pub(crate) fn wine_procs() -> Vec<Proc> {
     let out = match Command::new("ps").args(["-axo", "pid=,comm="]).output() {
@@ -356,6 +372,11 @@ pub(crate) fn wine_procs() -> Vec<Proc> {
             let exe = if win_path || is_exe {
                 c.rsplit(['\\', '/']).next().unwrap_or("").to_string()
             } else if c.contains("wine-preloader") || c.ends_with("/wine") || c.ends_with("/wine64") {
+                String::new()
+            } else if pid.parse::<i32>().map(is_wine_binary).unwrap_or(false) {
+                // Wine đặt tên tiến trình theo dòng lệnh Windows. Khi chương trình được mở với dòng
+                // lệnh không chứa tên exe (Garena mở fczf.exe của FC Online: "-garenaToken ..."),
+                // tên hiện ra không giống exe: nhận ra qua file chương trình thật (wine).
                 String::new()
             } else {
                 return None;
@@ -565,6 +586,8 @@ fn run(app: AppHandle) {
     let mut was_min: HashSet<(i32, usize)> = HashSet::new();
     // Cửa sổ không viền đã nhận (vai trò AXUnknown là bình thường với chúng).
     let mut borderless: HashSet<(i32, usize)> = HashSet::new();
+    // Cửa sổ đã được nới khung DBox cho vừa (mỗi cửa sổ một lần).
+    let mut grown: HashSet<(i32, usize)> = HashSet::new();
     let mut last_origin: Option<(f64, f64)> = None;
     // CGWindowID của cửa sổ DBox (lấy một lần).
     let mut own_wid: Option<usize> = None;
@@ -761,26 +784,47 @@ fn run(app: AppHandle) {
                             None => settable(el, a.size),
                         };
                         normal_geom.insert(id, (CGPoint { x: cx, y: cy }, resizable.then_some(sz)));
+                        // Cửa sổ lớn hơn khung (game cỡ cố định theo độ phân giải): nới khung DBox cho
+                        // vừa, nếu màn hình còn chỗ. Đo ở đây (cỡ thật đã ổn định), không đo ngay sau
+                        // lúc xin co: Accessibility trả về cỡ vừa xin chứ chưa phải cỡ thật.
+                        let (grow_w, grow_h) = ((sz.w - area.w).max(0.0), (sz.h - area.h).max(0.0));
+                        if (grow_w > 1.0 || grow_h > 1.0) && !settling.contains_key(&id) && grown.insert(id) {
+                            let (nw, nh) = (frame_w + grow_w, frame_h + grow_h);
+                            if nw <= screen.0 && nh <= screen.1 {
+                                let _ = win.set_size(tauri::LogicalSize::new(nw, nh));
+                                crate::dlog::info(
+                                    "dock",
+                                    &format!("nới khung DBox thành {nw:.0}x{nh:.0} cho cửa sổ {:.0}x{:.0}", sz.w, sz.h),
+                                );
+                            }
+                        }
                     } else if sz.w >= 80.0 && sz.h >= 50.0 {
-                        // Cửa sổ mới: xếp bậc thang theo số cửa sổ đang mở.
+                        // Cửa sổ mới: xếp bậc thang theo số cửa sổ đang mở. Không vừa ở vị trí
+                        // bậc thang thì đặt sát góc trên-trái của khung.
                         let n = (adopted.len() % 8) as f64;
-                        let (dx, dy) = (40.0 + 30.0 * n, 30.0 + 30.0 * n);
+                        let (mut dx, mut dy) = (40.0 + 30.0 * n, 30.0 + 30.0 * n);
+                        let mut margin = 10.0;
+                        if sz.w > area.w - dx - margin || sz.h > area.h - dy - margin {
+                            (dx, dy, margin) = (0.0, 0.0, 0.0);
+                        }
                         // Chỉ co cửa sổ cho phép đổi cỡ; game cỡ cố định giữ nguyên.
                         let resizable = settable(el, a.size);
                         if resizable {
-                            let nw = sz.w.min(area.w - dx - 10.0).max(80.0);
-                            let nh = sz.h.min(area.h - dy - 10.0).max(50.0);
+                            let nw = sz.w.min(area.w - dx - margin).max(80.0);
+                            let nh = sz.h.min(area.h - dy - margin).max(50.0);
                             if nw != sz.w || nh != sz.h {
                                 set_pair(el, a.size, AX_SIZE, &CGSize { w: nw, h: nh });
                             }
                         }
-                        let target = if resizable {
+                        // Cỡ thật sau khi co (game thường từ chối co: cỡ cố định theo độ phân giải).
+                        let real = get_pair::<CGSize>(el, a.size, AX_SIZE).unwrap_or(sz);
+                        let target = if resizable && real.w <= area.w && real.h <= area.h {
                             CGPoint { x: area.x + dx, y: area.y + dy }
                         } else {
                             // Cỡ cố định (nhiều game): căn giữa khung.
                             CGPoint {
-                                x: area.x + ((area.w - sz.w) / 2.0).max(0.0),
-                                y: area.y + ((area.h - sz.h) / 2.0).max(0.0),
+                                x: area.x + ((area.w - real.w) / 2.0).max(0.0),
+                                y: area.y + ((area.h - real.h) / 2.0).max(0.0),
                             }
                         };
                         set_pair(el, a.position, AX_POINT, &target);
@@ -804,6 +848,7 @@ fn run(app: AppHandle) {
             normal_geom.retain(|id, _| seen.contains(id));
             was_min.retain(|id| seen.contains(id));
             borderless.retain(|id| seen.contains(id));
+            grown.retain(|id| seen.contains(id));
             settling.retain(|id, _| seen.contains(id));
 
             // Desktop DBox luôn nằm dưới các cửa sổ Windows (như desktop thật).

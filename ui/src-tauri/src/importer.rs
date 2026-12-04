@@ -161,6 +161,68 @@ pub fn vc_runtime_reg(items: &[(String, Vec<String>)]) -> String {
     s
 }
 
+/// Quy tắc ép chạy dạng cửa sổ: (exe đánh dấu đúng game, file cấu hình cùng thư mục, khoá, giá trị
+/// cửa sổ). Game toàn màn hình trên Wine/macOS phủ kín màn hình Mac, nằm trên mọi cửa sổ và hay
+/// đen màn; ở dạng cửa sổ thì DBox gắn được nó vào khung. Game tự ghi lại giá trị toàn màn hình
+/// (vd sau khi bấm PLAY), nên DBox đặt lại trước mỗi lần chạy (xem main::enforce_windowed).
+pub const WINDOWED_RULES: &[(&str, &str, &str, &str)] = &[
+    // FC Online (Garena): mojitodata\customoptions.ini, FULLSCREEN=1 là toàn màn hình.
+    ("fczf.exe", "customoptions.ini", "FULLSCREEN", "0"),
+];
+
+/// Tìm các file cấu hình khớp WINDOWED_RULES: (đường dẫn file, khoá, giá trị cửa sổ).
+pub fn windowed_configs(drive_c: &Path) -> Vec<(PathBuf, &'static str, &'static str)> {
+    fn walk(d: &Path, depth: u32, out: &mut Vec<(PathBuf, &'static str, &'static str)>) {
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        let mut names = std::collections::HashMap::new();
+        let mut subdirs = vec![];
+        for e in rd.flatten() {
+            let Ok(ft) = e.file_type() else { continue };
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            if ft.is_dir() {
+                if depth > 0 && name != "windows" {
+                    subdirs.push(e.path());
+                }
+            } else if ft.is_file() {
+                names.insert(name, e.path());
+            }
+        }
+        for (marker, file, key, val) in WINDOWED_RULES {
+            if let (true, Some(p)) = (names.contains_key(*marker), names.get(*file)) {
+                out.push((p.clone(), *key, *val));
+            }
+        }
+        for s in subdirs {
+            walk(&s, depth - 1, out);
+        }
+    }
+    let mut out = vec![];
+    walk(drive_c, 8, &mut out);
+    out
+}
+
+/// Đặt `key=val` trong file kiểu ini (giữ nguyên các dòng khác và kiểu xuống dòng).
+/// Trả true nếu đã sửa file.
+pub fn set_ini_value(path: &Path, key: &str, val: &str) -> bool {
+    let Ok(txt) = std::fs::read_to_string(path) else { return false };
+    let mut changed = false;
+    let out: String = txt
+        .split_inclusive('\n')
+        .map(|line| {
+            let body = line.trim_end_matches(['\r', '\n']);
+            let eol = &line[body.len()..];
+            match body.split_once('=') {
+                Some((k, v)) if k.trim().eq_ignore_ascii_case(key) && v.trim() != val => {
+                    changed = true;
+                    format!("{}={val}{eol}", k)
+                }
+                _ => line.to_string(),
+            }
+        })
+        .collect();
+    changed && std::fs::write(path, out).is_ok()
+}
+
 fn is_installer_name(stem: &str) -> bool {
     let s = stem.to_ascii_lowercase();
     ["setup", "install", "installer", "cai-dat", "caidat"].iter().any(|k| s.contains(k))
@@ -422,6 +484,29 @@ pub fn desktop_items(prefix: &Path) -> Vec<(String, Launch, &'static str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ep_dang_cua_so() {
+        let c = std::env::temp_dir().join(format!("dbox-win-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&c);
+        let game = c.join("Garena/Games/32837/mojitodata");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("fczf.exe"), b"x").unwrap();
+        let ini = game.join("customoptions.ini");
+        std::fs::write(&ini, "FULLSCREEN=1\r\nSCREEN_WIDTH=1280\r\nACTIVATED_FULLSCREEN_DISPLAY=0\r\n").unwrap();
+        // Cùng tên file nhưng không có exe đánh dấu: không đụng tới.
+        std::fs::create_dir_all(c.join("Other")).unwrap();
+        std::fs::write(c.join("Other/customoptions.ini"), "FULLSCREEN=1\n").unwrap();
+        let found = windowed_configs(&c);
+        assert_eq!(found, vec![(ini.clone(), "FULLSCREEN", "0")]);
+        assert!(set_ini_value(&ini, "FULLSCREEN", "0"));
+        assert_eq!(
+            std::fs::read_to_string(&ini).unwrap(),
+            "FULLSCREEN=0\r\nSCREEN_WIDTH=1280\r\nACTIVATED_FULLSCREEN_DISPLAY=0\r\n"
+        );
+        assert!(!set_ini_value(&ini, "FULLSCREEN", "0")); // đã đúng: không ghi lại
+        let _ = std::fs::remove_dir_all(&c);
+    }
 
     #[test]
     fn tim_vc_runtime_di_kem() {
