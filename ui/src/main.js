@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { ICONS, appIcon } from "./icons.js";
 
 const $ = (s) => document.querySelector(s);
 const iconsEl = $("#icons");
@@ -37,19 +38,10 @@ function tickClock() {
 setInterval(tickClock, 15000); tickClock();
 
 // ---- icon -----------------------------------------------------------------
-const SVG = {
-  computer: `<svg viewBox="0 0 48 48"><rect x="5" y="6" width="38" height="26" rx="3" fill="#cfd8e6" stroke="#8795ad"/><rect x="8" y="9" width="32" height="20" fill="#3b82f6"/><rect x="8" y="9" width="32" height="9" fill="#93c5fd" opacity=".6"/><rect x="19" y="33" width="10" height="5" fill="#9aa8c0"/><rect x="13" y="38" width="22" height="3" rx="1.5" fill="#b4c0d4"/></svg>`,
-  bin: `<svg viewBox="0 0 48 48"><path d="M12 14h24l-2 28H14z" fill="#dfe6f0" stroke="#8795ad"/><rect x="9" y="9" width="30" height="5" rx="2" fill="#c3cddc" stroke="#8795ad"/><path d="M19 9V6h10v3" fill="none" stroke="#8795ad"/><g stroke="#8795ad"><path d="M19 18v20M24 18v20M29 18v20"/></g></svg>`,
-  folder: `<svg viewBox="0 0 48 48"><path d="M4 12h16l4 4h20v24H4z" fill="#f5c542" stroke="#c99a1a"/></svg>`,
-};
-const EMOJI = {
-  notepad: "📝", wordpad: "📄", control: "⚙️", wineconsole: "⌨️", taskmgr: "📊", regedit: "🔧",
-  firefox: "🦊", "7zip": "🗜", notepadpp: "➕", unikey: "🇻🇳",
-};
 const glyph = (a) => {
-  if (a.key === "winefile") return SVG.computer;
-  if (a.kind === "desktop") return a.icon === "folder" ? SVG.folder : (a.icon === "lnk" ? "🎮" : "📦");
-  return EMOJI[a.key] || "🪟";
+  if (a.key === "winefile") return ICONS.computer;
+  if (a.kind === "desktop") return a.icon === "folder" ? ICONS.folder : (a.icon === "lnk" ? ICONS.lnk : ICONS.exe);
+  return appIcon(a.key);
 };
 
 // ---- Thiết lập lần đầu -----------------------------------------------------
@@ -326,9 +318,9 @@ function renderDesktop() {
   const add = (el) => iconsEl.appendChild(el);
 
   const fm = byKey["winefile"];
-  add(makeIcon("My Computer", SVG.computer, { onOpen: () => launch(fm) }));
-  add(makeIcon("Recycle Bin", SVG.bin, { onOpen: () => toast("Thùng rác trống") }));
-  add(makeIcon("Ổ C:", SVG.folder, { onOpen: () => invoke("open_c_drive").catch((e) => toast("Lỗi: " + e)) }));
+  add(makeIcon("My Computer", ICONS.computer, { onOpen: () => launch(fm) }));
+  add(makeIcon("Recycle Bin", ICONS.bin, { onOpen: () => toast("Thùng rác trống") }));
+  add(makeIcon("Ổ C:", ICONS.folder, { onOpen: () => invoke("open_c_drive").catch((e) => toast("Lỗi: " + e)) }));
 
   for (const a of state.apps) {
     if (a.key === "winefile") continue;
@@ -342,7 +334,7 @@ function renderStartMenu() {
   for (const a of state.apps) {
     const it = document.createElement("div");
     it.className = "sm-item";
-    it.innerHTML = `<span class="e">${a.key === "winefile" ? "🖥" : (EMOJI[a.key] || "🪟")}</span><span></span><small>${a.installed ? "" : "cài"}</small>`;
+    it.innerHTML = `<span class="e">${a.key === "winefile" ? ICONS.computer : appIcon(a.key)}</span><span></span><small>${a.installed ? "" : "cài"}</small>`;
     it.children[1].textContent = a.name;
     it.onclick = () => { startMenu.classList.add("hidden"); launch(a); };
     list.appendChild(it);

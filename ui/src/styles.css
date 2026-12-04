@@ -1,149 +1,208 @@
+/* ==== DBox design tokens ====
+ * Mọi màu, bo góc, đổ bóng, khoảng cách nằm ở :root bên dưới; quy tắc bên dưới chỉ dùng var(--...).
+ *  - Màu nền/chữ: --bg-*, --ink (chữ đậm trên nền sáng), --white, --muted, --text-*
+ *  - Viền/đường kẻ: --border*, --line*
+ *  - Nhấn/trạng thái: --primary(-strong), --danger(-strong), --ok, --warn, --err, --idle
+ *  - Bo góc: --r-xs(3) --r-sm(4) --r-sm2(5) --r-md(6) --r-md2(7) --r-lg(8) --r-xl(10) --r-2xl(14)
+ *  - Đổ bóng: --shadow-*; blur: --blur-bar
+ *  - Khoảng cách: --sp-1..6 (4/6/8/10/12/14px), dùng cho CSS mới; cỡ: --taskbar-h, --icon-cell
+ * Giao diện tối: khai báo lại các biến trong khối [data-theme="dark"] (hiện để trống, chưa có nút bật);
+ * css của các nhóm khác nên dùng var(--...) thay vì viết cứng màu.
+ */
+:root {
+  /* màu nền / chữ */
+  --white: #fff; --ink: #1a2740; --muted: #64748b;
+  --bg-desktop: #0a0a2a; --bg-window: #f3f6fb; --bg-log: #0f172a; --text-log: #cbd5e1;
+  --bg-taskbar: rgba(228, 238, 252, .93); --bg-menu: rgba(240,246,255,.98);
+  --bg-panel: rgba(240,246,255,.97); --bg-dialog: rgba(236,242,252,.97);
+  --bg-toast: rgba(15,23,42,.92); --bg-dropzone: rgba(20,40,110,.55); --bg-scrim: rgba(10,20,50,.35);
+  --bg-task: rgba(255,255,255,.7); --bg-task-hover: rgba(255,255,255,.95);
+  --bg-icon-hover: rgba(255,255,255,.12); --bg-icon-sel: rgba(120,170,255,.38);
+  --bg-hover: rgba(37,99,235,.14); --bg-btn-soft: rgba(37,99,235,.1); --bg-btn-soft-hover: rgba(37,99,235,.2);
+  --bg-btn-hover: #eef3fc; --bg-foot: rgba(0,0,0,.03); --bg-code: #e2e8f0; --bg-progress: #dbe4f3;
+  --bg-notice: #fde8e8; --grad-title: linear-gradient(#e3ebf8,#d3def2);
+  /* viền / đường kẻ */
+  --border: #c3cfe4; --border-notice: #f5b5b5; --border-icon-hover: rgba(255,255,255,.18);
+  --border-icon-sel: rgba(190,215,255,.7); --border-dropzone: rgba(255,255,255,.75);
+  --line: rgba(0,0,0,.1); --line-soft: rgba(0,0,0,.08); --border-bar: rgba(255,255,255,.7);
+  --text-notice: #7f1d1d;
+  /* màu nhấn / trạng thái */
+  --primary: #2563eb; --primary-strong: #1d4ed8; --danger: #dc2626; --danger-strong: #b91c1c;
+  --ok: #22c55e; --warn: #f59e0b; --err: #ef4444; --idle: #aaa;
+  --ok-strong: #16a34a; --warn-strong: #d97706;
+  /* bo góc */
+  --r-xs: 3px; --r-sm: 4px; --r-sm2: 5px; --r-md: 6px; --r-md2: 7px; --r-lg: 8px; --r-xl: 10px; --r-2xl: 14px;
+  /* đổ bóng / blur */
+  --shadow-menu: 0 10px 40px rgba(0,0,0,.4); --shadow-window: 0 12px 48px rgba(0,0,0,.5);
+  --shadow-ctx: 0 8px 30px rgba(0,0,0,.35); --shadow-dialog: 0 18px 50px rgba(0,0,0,.45);
+  --shadow-icon: 0 2px 3px rgba(0,0,0,.35); --shadow-text: 0 1px 2px rgba(0,0,0,.8);
+  --shadow-text-lg: 0 2px 6px rgba(0,0,0,.4); --blur-bar: 14px;
+  /* icon */
+  --icon-folder: #c99a1a; --icon-folder-fill: #f5c542; --icon-computer: #bcd4ff; --icon-bin: #dfe6f0;
+  /* khoảng cách */
+  --sp-1: 4px; --sp-2: 6px; --sp-3: 8px; --sp-4: 10px; --sp-5: 12px; --sp-6: 14px;
+  /* kích thước */
+  --taskbar-h: 44px; --icon-cell: 92px;
+}
+
+/* Chỗ chờ cho giao diện tối: chỉ cần ghi đè biến, ví dụ --bg-window, --ink. Chưa có công tắc. */
+:root[data-theme="dark"] {
+}
+
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webkit-user-select: none;
-  font: 13px -apple-system, "Segoe UI", system-ui, sans-serif; color: #fff; }
+  font: 13px -apple-system, "Segoe UI", system-ui, sans-serif; color: var(--white); }
 
 #desktop {
   position: fixed; inset: 0;
-  background: #0a0a2a url("/wallpaper.jpg") center / cover no-repeat;
+  background: var(--bg-desktop) url("/wallpaper.jpg") center / cover no-repeat;
 }
 
 .icons {
   position: absolute; top: 14px; left: 10px; bottom: 56px;
   display: grid; grid-auto-flow: column; grid-template-rows: repeat(auto-fill, 96px);
-  grid-auto-columns: 92px; gap: 6px 4px; align-content: start;
+  grid-auto-columns: 92px; gap: var(--sp-2) var(--sp-1); align-content: start;
 }
 .icon { width: 92px; height: 92px; display: flex; flex-direction: column; align-items: center;
-  padding: 6px 4px; border-radius: 4px; border: 1px solid transparent; cursor: default; }
+  padding: var(--sp-2) var(--sp-1); border-radius: var(--r-sm); border: 1px solid transparent; cursor: default; }
 .icon .ico { width: 48px; height: 48px; display: grid; place-items: center; font-size: 36px;
-  filter: drop-shadow(0 2px 3px rgba(0,0,0,.35)); }
+  filter: drop-shadow(var(--shadow-icon)); }
 .icon .ico svg { width: 46px; height: 46px; }
 .icon .name { margin-top: 4px; font-size: 12px; line-height: 1.15; text-align: center;
-  text-shadow: 0 1px 2px rgba(0,0,0,.8); max-height: 28px; overflow: hidden; word-break: break-word; }
-.icon:hover { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.18); }
-.icon.sel { background: rgba(120,170,255,.38); border-color: rgba(190,215,255,.7); }
+  text-shadow: var(--shadow-text); max-height: 28px; overflow: hidden; word-break: break-word; }
+.icon:hover { background: var(--bg-icon-hover); border-color: var(--border-icon-hover); }
+.icon.sel { background: var(--bg-icon-sel); border-color: var(--border-icon-sel); }
 .icon.dim .ico { opacity: .55; }
 .icon.dim .name::after { content: " ⬇"; }
 
 /* Thanh taskbar */
 .taskbar {
-  position: absolute; left: 0; right: 0; bottom: 0; height: 44px;
-  background: rgba(228, 238, 252, .93); backdrop-filter: blur(14px);
-  border-top: 1px solid rgba(255,255,255,.7); color: #1a2740;
-  display: flex; align-items: center; padding: 0 10px; gap: 8px;
+  position: absolute; left: 0; right: 0; bottom: 0; height: var(--taskbar-h);
+  background: var(--bg-taskbar); backdrop-filter: blur(var(--blur-bar));
+  border-top: 1px solid var(--bg-task); color: var(--ink);
+  display: flex; align-items: center; padding: 0 var(--sp-4); gap: var(--sp-3);
 }
-.start { width: 38px; height: 34px; border: 0; border-radius: 6px; cursor: pointer;
+.start { width: 38px; height: 34px; border: 0; border-radius: var(--r-md); cursor: pointer;
   background: transparent; display: grid; place-items: center; }
 .start:hover { filter: brightness(1.12); }
-.tasks { flex: 1; display: flex; justify-content: center; gap: 6px; }
-.task { height: 34px; padding: 0 12px; display: flex; align-items: center; gap: 6px; border-radius: 6px;
-  background: rgba(255,255,255,.7); border-bottom: 2px solid #2563eb; font-size: 12px; }
-.tray { display: flex; align-items: center; gap: 12px; }
+.tasks { flex: 1; display: flex; justify-content: center; gap: var(--sp-2); }
+.task { height: 34px; padding: 0 var(--sp-5); display: flex; align-items: center; gap: var(--sp-2); border-radius: var(--r-md);
+  background: var(--bg-task); border-bottom: 2px solid var(--primary); font-size: 12px; }
+.tray { display: flex; align-items: center; gap: var(--sp-5); }
 .clock { text-align: right; font-size: 11px; line-height: 1.25; white-space: pre; }
-.status { width: 10px; height: 10px; border-radius: 50%; background: #aaa; }
-.status--ok { background: #22c55e; } .status--busy { background: #f59e0b; } .status--err { background: #ef4444; }
+.status { width: 10px; height: 10px; border-radius: 50%; background: var(--idle); }
+.status--ok { background: var(--ok); } .status--busy { background: var(--warn); } .status--err { background: var(--err); }
 
 /* Start menu */
 .startmenu { position: absolute; left: 8px; bottom: 50px; width: 300px; max-height: 70vh;
-  background: rgba(240,246,255,.97); color: #1a2740; border-radius: 10px;
-  box-shadow: 0 10px 40px rgba(0,0,0,.4); display: flex; flex-direction: column; overflow: hidden; }
-.sm-list { overflow: auto; padding: 8px; }
-.sm-item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 6px; cursor: default; }
-.sm-item:hover { background: rgba(37,99,235,.14); }
+  background: var(--bg-panel); color: var(--ink); border-radius: var(--r-xl);
+  box-shadow: var(--shadow-menu); display: flex; flex-direction: column; overflow: hidden; }
+.sm-list { overflow: auto; padding: var(--sp-3); }
+.sm-item { display: flex; align-items: center; gap: var(--sp-4); padding: 7px var(--sp-4); border-radius: var(--r-md); cursor: default; }
+.sm-item:hover { background: var(--bg-hover); }
 .sm-item .e { width: 26px; text-align: center; font-size: 20px; }
 .sm-item small { margin-left: auto; opacity: .55; }
-.sm-foot { display: flex; gap: 8px; padding: 8px; border-top: 1px solid rgba(0,0,0,.08); background: rgba(0,0,0,.03); }
-.sm-btn { flex: 1; padding: 7px; border: 0; border-radius: 6px; background: rgba(37,99,235,.1); cursor: pointer; color: #1a2740; }
-.sm-btn:hover { background: rgba(37,99,235,.2); }
-.sm-backend { display: flex; align-items: center; gap: 8px; padding: 8px 12px; font-size: 12px;
-  border-bottom: 1px solid rgba(0,0,0,.08); background: rgba(0,0,0,.03); }
+.sm-foot { display: flex; gap: var(--sp-3); padding: var(--sp-3); border-top: 1px solid var(--line-soft); background: var(--bg-foot); }
+.sm-btn { flex: 1; padding: 7px; border: 0; border-radius: var(--r-md); background: var(--bg-btn-soft); cursor: pointer; color: var(--ink); }
+.sm-btn:hover { background: var(--bg-btn-soft-hover); }
+.sm-backend { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-5); font-size: 12px;
+  border-bottom: 1px solid var(--line-soft); background: var(--bg-foot); }
 .sm-backend span { flex: 1; }
-.sm-btn--small { flex: 0 0 auto; padding: 4px 8px; font-size: 11px; }
+.sm-btn--small { flex: 0 0 auto; padding: var(--sp-1) var(--sp-3); font-size: 11px; }
 
 /* Cửa sổ thiết lập */
 .win { position: absolute; left: 50%; top: 40%; transform: translate(-50%,-50%); width: 480px;
-  background: #f3f6fb; color: #1a2740; border-radius: 10px; overflow: hidden;
-  box-shadow: 0 12px 48px rgba(0,0,0,.5); }
-.win-title { background: linear-gradient(#e3ebf8,#d3def2); padding: 9px 14px; font-weight: 600; }
-.win-body { padding: 14px; }
-.steps { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
-.btn { padding: 9px 12px; border-radius: 6px; border: 1px solid #c3cfe4; background: #fff; cursor: pointer; text-align: left; }
-.btn:hover { background: #eef3fc; }
-.btn--primary { background: #2563eb; color: #fff; border-color: #1d4ed8; }
-.btn--primary:hover { background: #1d4ed8; }
-.log { background: #0f172a; color: #cbd5e1; padding: 10px; border-radius: 6px; max-height: 160px; overflow: auto; font-size: 11px; white-space: pre-wrap; }
+  background: var(--bg-window); color: var(--ink); border-radius: var(--r-xl); overflow: hidden;
+  box-shadow: var(--shadow-window); }
+.win-title { background: var(--grad-title); padding: 9px var(--sp-6); font-weight: 600; }
+.win-body { padding: var(--sp-6); }
+.steps { display: flex; flex-direction: column; gap: var(--sp-3); margin: 12px 0; }
+.btn { padding: 9px var(--sp-5); border-radius: var(--r-md); border: 1px solid var(--border); background: var(--white); cursor: pointer; text-align: left; }
+.btn:hover { background: var(--bg-btn-hover); }
+.btn--primary { background: var(--primary); color: var(--white); border-color: var(--primary-strong); }
+.btn--primary:hover { background: var(--primary-strong); }
+.log { background: var(--bg-log); color: var(--text-log); padding: var(--sp-4); border-radius: var(--r-md); max-height: 160px; overflow: auto; font-size: 11px; white-space: pre-wrap; }
 
 .toast { position: absolute; left: 50%; bottom: 62px; transform: translateX(-50%);
-  background: rgba(15,23,42,.92); padding: 8px 16px; border-radius: 8px; font-size: 13px; }
+  background: var(--bg-toast); padding: var(--sp-3) 16px; border-radius: var(--r-lg); font-size: 13px; }
 .hidden { display: none !important; }
 
 /* Nút trên taskbar cho từng cửa sổ Windows */
 .task { cursor: default; max-width: 200px; }
 .task span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.task:hover { background: rgba(255,255,255,.95); }
+.task:hover { background: var(--bg-task-hover); }
 .task.min { opacity: .6; border-bottom-color: transparent; }
 
 /* Thanh "đang chờ chương trình đóng" trên taskbar: luôn thấy được vì cửa sổ Windows
    được đặt phía trên taskbar. Khi hiện thì thay chỗ các nút cửa sổ. */
-.quitbar { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12px; }
+.quitbar { flex: 1; display: flex; align-items: center; justify-content: center; gap: var(--sp-3); font-size: 12px; }
 .quitbar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qbtn { height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid #c3cfe4; background: #fff; cursor: pointer; font-size: 12px; }
-.qbtn--danger { background: #dc2626; color: #fff; border-color: #b91c1c; }
+.qbtn { height: 28px; padding: 0 var(--sp-5); border-radius: var(--r-md); border: 1px solid var(--border); background: var(--white); cursor: pointer; font-size: 12px; }
+.qbtn--danger { background: var(--danger); color: var(--white); border-color: var(--danger-strong); }
 
 /* Thông báo lỗi của app trên taskbar (luôn thấy được). */
-.notice { display: flex; align-items: center; gap: 6px; max-width: 46%; height: 32px; padding: 0 6px 0 10px;
-  border-radius: 8px; background: #fde8e8; border: 1px solid #f5b5b5; color: #7f1d1d; font-size: 12px; }
+.notice { display: flex; align-items: center; gap: var(--sp-2); max-width: 46%; height: 32px; padding: 0 var(--sp-2) 0 var(--sp-4);
+  border-radius: var(--r-lg); background: var(--bg-notice); border: 1px solid var(--border-notice); color: var(--text-notice); font-size: 12px; }
 .notice span#notice-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .notice-ico { font-size: 14px; }
-.nbtn { height: 24px; padding: 0 8px; border-radius: 5px; border: 1px solid #f5b5b5; background: #fff; color: #7f1d1d;
+.nbtn { height: 24px; padding: 0 var(--sp-3); border-radius: var(--r-sm2); border: 1px solid var(--border-notice); background: var(--white); color: var(--text-notice);
   cursor: pointer; font-size: 12px; white-space: nowrap; }
-.nbtn--x { padding: 0 6px; }
-.notice-actions { display: flex; gap: 4px; }
+.nbtn--x { padding: 0 var(--sp-2); }
+.notice-actions { display: flex; gap: var(--sp-1); }
 
 /* Lớp phủ khi kéo file vào DBox */
 .dropzone { position: absolute; inset: 0; z-index: 70; display: grid; place-items: center;
-  background: rgba(20,40,110,.55); border: 3px dashed rgba(255,255,255,.75); border-radius: 6px; pointer-events: none; }
-.dz-box { text-align: center; color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,.4); }
+  background: var(--bg-dropzone); border: 3px dashed var(--border-dropzone); border-radius: var(--r-md); pointer-events: none; }
+.dz-box { text-align: center; color: var(--white); text-shadow: var(--shadow-text-lg); }
 .dz-ico { font-size: 56px; }
 .dz-title { font-size: 22px; font-weight: 700; margin-top: 6px; }
 .dz-text { font-size: 13px; opacity: .9; margin-top: 6px; }
 
 /* Menu chuột phải trên icon */
-.ctxmenu { position: absolute; z-index: 60; min-width: 230px; padding: 5px; border-radius: 8px;
-  background: rgba(240,246,255,.98); color: #1a2740; box-shadow: 0 8px 30px rgba(0,0,0,.35); font-size: 13px; }
-.ctx-item { padding: 6px 10px; border-radius: 5px; cursor: default; }
-.ctx-item:hover { background: rgba(37,99,235,.14); }
-.ctx-sep { height: 1px; margin: 4px 6px; background: rgba(0,0,0,.1); }
-.ctx-head { padding: 4px 10px 2px; font-size: 11px; opacity: .6; }
+.ctxmenu { position: absolute; z-index: 60; min-width: 230px; padding: 5px; border-radius: var(--r-lg);
+  background: var(--bg-menu); color: var(--ink); box-shadow: var(--shadow-ctx); font-size: 13px; }
+.ctx-item { padding: var(--sp-2) var(--sp-4); border-radius: var(--r-sm2); cursor: default; }
+.ctx-item:hover { background: var(--bg-hover); }
+.ctx-sep { height: 1px; margin: 4px 6px; background: var(--line); }
+.ctx-head { padding: var(--sp-1) var(--sp-4) 2px; font-size: 11px; opacity: .6; }
 
 /* Hộp thoại thoát (kiểu hộp thoại macOS) */
-.modal { position: absolute; inset: 0; background: rgba(10,20,50,.35); display: grid; place-items: center; z-index: 50; }
-.dialog { width: 300px; padding: 20px 18px 16px; border-radius: 14px; color: #1a2740;
-  background: rgba(236,242,252,.97); box-shadow: 0 18px 50px rgba(0,0,0,.45); text-align: center; }
+.modal { position: absolute; inset: 0; background: var(--bg-scrim); display: grid; place-items: center; z-index: 50; }
+.dialog { width: 300px; padding: 20px 18px 16px; border-radius: var(--r-2xl); color: var(--ink);
+  background: var(--bg-dialog); box-shadow: var(--shadow-dialog); text-align: center; }
 .dlg-ico { font-size: 40px; }
 .dlg-title { font-weight: 700; margin: 8px 0 6px; }
 .dlg-text { font-size: 12px; line-height: 1.4; white-space: pre-line; }
-.dlg-btns { display: flex; gap: 10px; margin-top: 16px; }
-.dbtn { flex: 1; padding: 6px; border-radius: 7px; border: 1px solid #c3cfe4; background: #fff; cursor: pointer; font-size: 13px; }
-.dbtn--primary { background: #2563eb; color: #fff; border-color: #1d4ed8; }
-.dbtn--danger { background: #dc2626; color: #fff; border-color: #b91c1c; }
+.dlg-btns { display: flex; gap: var(--sp-4); margin-top: 16px; }
+.dbtn { flex: 1; padding: var(--sp-2); border-radius: var(--r-md2); border: 1px solid var(--border); background: var(--white); cursor: pointer; font-size: 13px; }
+.dbtn--primary { background: var(--primary); color: var(--white); border-color: var(--primary-strong); }
+.dbtn--danger { background: var(--danger); color: var(--white); border-color: var(--danger-strong); }
 .dbtn:disabled { opacity: .6; cursor: wait; }
 
 /* Thiết lập lần đầu: danh sách kiểm tra */
-.checks { list-style: none; margin: 10px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.chk { display: grid; grid-template-columns: 20px 1fr; gap: 8px; align-items: start; }
+.checks { list-style: none; margin: 10px 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.chk { display: grid; grid-template-columns: 20px 1fr; gap: var(--sp-3); align-items: start; }
 .chk-ico { font-weight: 700; text-align: center; }
-.chk--ok .chk-ico { color: #16a34a; }
-.chk--bad .chk-ico { color: #dc2626; }
-.chk--warn .chk-ico { color: #d97706; }
-.chk--busy .chk-ico { color: #2563eb; }
-.chk-hint { font-size: 11px; color: #64748b; margin-top: 2px; }
-.chk-hint code { background: #e2e8f0; padding: 1px 4px; border-radius: 3px; user-select: text; -webkit-user-select: text; }
-.chk-act { margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; }
-.btn--small { padding: 4px 8px; font-size: 11px; }
-.progress { height: 6px; border-radius: 3px; background: #dbe4f3; overflow: hidden; margin: 8px 0; }
-.progress .bar { height: 100%; width: 35%; background: #2563eb; border-radius: 3px; animation: dbox-slide 1.2s ease-in-out infinite; }
+.chk--ok .chk-ico { color: var(--ok-strong); }
+.chk--bad .chk-ico { color: var(--danger); }
+.chk--warn .chk-ico { color: var(--warn-strong); }
+.chk--busy .chk-ico { color: var(--primary); }
+.chk-hint { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.chk-hint code { background: var(--bg-code); padding: 1px var(--sp-1); border-radius: var(--r-xs); user-select: text; -webkit-user-select: text; }
+.chk-act { margin-top: 4px; display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+.btn--small { padding: var(--sp-1) var(--sp-3); font-size: 11px; }
+.progress { height: 6px; border-radius: var(--r-xs); background: var(--bg-progress); overflow: hidden; margin: 8px 0; }
+.progress .bar { height: 100%; width: 35%; background: var(--primary); border-radius: var(--r-xs); animation: dbox-slide 1.2s ease-in-out infinite; }
 @keyframes dbox-slide { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
 .optional { margin: 8px 0; }
-.optional-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
-.optional-list label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
-.row { display: flex; gap: 8px; }
+.optional-list { display: flex; flex-direction: column; gap: var(--sp-1); margin: 6px 0; }
+.optional-list label { display: flex; gap: var(--sp-2); align-items: center; cursor: pointer; }
+.row { display: flex; gap: var(--sp-3); }
+
+/* Icon SVG (icons.js): dùng currentColor, màu đặt theo loại */
+svg.i { display: block; }
+.icon .ico svg.i { width: 46px; height: 46px; stroke-width: 1.3; color: var(--white); }
+.icon .ico svg.i-folder { color: var(--icon-folder); fill: var(--icon-folder-fill); }
+.icon .ico svg.i-computer { color: var(--icon-computer); }
+.icon .ico svg.i-bin { color: var(--icon-bin); }
+.sm-item .e svg.i { width: 22px; height: 22px; margin: 0 auto; color: var(--primary); }
