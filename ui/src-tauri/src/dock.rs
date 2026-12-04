@@ -38,6 +38,8 @@ struct CGSize {
 extern "C" {
     fn CFStringCreateWithCString(alloc: CF, s: *const i8, enc: u32) -> CF;
     fn CFStringGetCString(s: CF, buf: *mut i8, len: isize, enc: u32) -> bool;
+    fn CFStringGetLength(s: CF) -> isize;
+    fn CFStringGetMaximumSizeForEncoding(len: isize, enc: u32) -> isize;
     fn CFRelease(x: CF);
     fn CFRetain(x: CF) -> CF;
     fn CFArrayGetCount(a: CF) -> isize;
@@ -134,6 +136,7 @@ extern "C" {
     fn AXIsProcessTrustedWithOptions(opts: CF) -> bool;
     fn AXUIElementCreateApplication(pid: i32) -> CF;
     fn AXUIElementCreateSystemWide() -> CF;
+    fn AXUIElementSetMessagingTimeout(el: CF, secs: f32) -> i32;
     fn AXUIElementGetPid(el: CF, pid: *mut i32) -> i32;
     fn AXUIElementCopyAttributeValue(el: CF, attr: CF, out: *mut CF) -> i32;
     fn AXUIElementSetAttributeValue(el: CF, attr: CF, v: CF) -> i32;
@@ -255,13 +258,24 @@ unsafe fn set_pair<T>(el: CF, attr: CF, ty: u32, val: &T) {
     }
 }
 
+/// Tạo phần tử AX của một app với timeout ngắn: app Wine đang treo sẽ không làm mỗi lời gọi
+/// AX chờ ~6 giây (mặc định), vòng dock và taskbar không bị đứng theo.
+unsafe fn ax_app(pid: i32) -> CF {
+    let app = AXUIElementCreateApplication(pid);
+    if !app.is_null() {
+        AXUIElementSetMessagingTimeout(app, 0.2);
+    }
+    app
+}
+
 unsafe fn str_attr(el: CF, attr: CF) -> String {
     let mut v: CF = std::ptr::null();
     if AXUIElementCopyAttributeValue(el, attr, &mut v) != 0 || v.is_null() {
         return String::new();
     }
-    let mut buf = [0i8; 512];
-    let ok = CFStringGetCString(v, buf.as_mut_ptr(), 512, UTF8);
+    let cap = CFStringGetMaximumSizeForEncoding(CFStringGetLength(v), UTF8).max(0) + 1;
+    let mut buf = vec![0i8; cap as usize];
+    let ok = CFStringGetCString(v, buf.as_mut_ptr(), cap, UTF8);
     CFRelease(v);
     if !ok {
         return String::new();
@@ -330,6 +344,7 @@ const SYSTEM_EXES: &[&str] = &[
     "tabtip.exe", "rundll32.exe", "taskkill.exe",
 ];
 
+#[derive(Clone)]
 pub(crate) struct Proc {
     pub(crate) pid: i32,
     /// Tên file Windows (vd "notepad.exe"); rỗng nếu chưa biết (lúc vừa khởi động).
@@ -352,8 +367,26 @@ fn is_wine_binary(pid: i32) -> bool {
     p.ends_with("/wine") || p.ends_with("/wine64") || p.ends_with("-preloader")
 }
 
+/// Ảnh chụp danh sách tiến trình dùng chung: vòng dock, taskbar, theo dõi mồ côi và hộp thoại
+/// thoát cùng hỏi, nên chỉ chạy `ps` một lần trong mỗi khoảng ngắn.
+const PROCS_TTL: Duration = Duration::from_millis(400);
+static PROCS_CACHE: Mutex<Option<(std::time::Instant, Vec<Proc>)>> = Mutex::new(None);
+
 /// Các tiến trình Wine có thể có cửa sổ (bỏ wineserver).
 pub(crate) fn wine_procs() -> Vec<Proc> {
+    // Giữ khoá suốt lúc quét: các luồng gọi đồng thời chờ kết quả thay vì chạy `ps` chồng nhau.
+    let mut g = PROCS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((t, v)) = g.as_ref() {
+        if t.elapsed() < PROCS_TTL {
+            return v.clone();
+        }
+    }
+    let v = scan_wine_procs();
+    *g = Some((std::time::Instant::now(), v.clone()));
+    v
+}
+
+fn scan_wine_procs() -> Vec<Proc> {
     let out = match Command::new("ps").args(["-axo", "pid=,comm="]).output() {
         Ok(o) => String::from_utf8_lossy(&o.stdout).into_owned(),
         Err(_) => return vec![],
@@ -424,6 +457,8 @@ pub fn user_programs() -> Vec<String> {
 #[derive(Serialize, Clone, PartialEq)]
 pub struct Task {
     pid: i32,
+    /// CGWindowID (hoặc băm phần tử AX nếu không lấy được): phân biệt cửa sổ cùng tiêu đề.
+    id: usize,
     title: String,
     exe: String,
     minimized: bool,
@@ -445,15 +480,15 @@ pub fn tasks() -> Vec<Task> {
 }
 
 /// Đưa một cửa sổ Wine lên trước (bấm vào taskbar). Hiện lại nếu đang thu nhỏ.
-pub fn focus(pid: i32, title: &str) {
+pub fn focus(pid: i32, id: usize) {
     let a = Attrs::new();
     unsafe {
-        let app = AXUIElementCreateApplication(pid);
+        let app = ax_app(pid);
         if app.is_null() {
             return;
         }
         for el in windows_of(app, &a) {
-            if str_attr(el, a.title) == title {
+            if window_key(pid, el).1 == id {
                 // Wine bỏ qua AXMinimized=false; AXRaise vừa hiện lại vừa đưa lên trước.
                 AXUIElementPerformAction(el, a.raise);
                 set_bool(app, a.frontmost, true);
@@ -537,7 +572,7 @@ fn frontmost_pid() -> Option<i32> {
 fn own_window_id(a: &Attrs) -> Option<usize> {
     unsafe {
         let pid = std::process::id() as i32;
-        let app = AXUIElementCreateApplication(pid);
+        let app = ax_app(pid);
         if app.is_null() {
             return None;
         }
@@ -651,7 +686,7 @@ fn run(app: AppHandle) {
 
         unsafe {
             for p in &procs {
-                let app_el = AXUIElementCreateApplication(p.pid);
+                let app_el = ax_app(p.pid);
                 if app_el.is_null() {
                     continue;
                 }
@@ -705,6 +740,7 @@ fn run(app: AppHandle) {
 
                     cur_tasks.push(Task {
                         pid: p.pid,
+                        id: id.1,
                         title: str_attr(el, a.title),
                         exe: p.exe.clone(),
                         minimized: win_min,

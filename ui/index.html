@@ -8,17 +8,30 @@
   </head>
   <body>
     <div id="desktop">
-      <div class="watermark"></div>
       <div id="icons" class="icons"></div>
 
       <section id="setup" class="win hidden">
         <div class="win-title">Thiết lập lần đầu</div>
         <div class="win-body">
-          <p>DBox cần cài Wine và tạo ổ C: ảo trước khi dùng.</p>
+          <p id="setup-intro">DBox đang kiểm tra máy của bạn…</p>
+          <ul id="checks" class="checks"></ul>
+          <div id="setup-progress" class="progress hidden"><div class="bar"></div></div>
+          <div id="optional" class="optional hidden">
+            <p>Cài thêm app (tuỳ chọn, cần mạng):</p>
+            <div id="optional-list" class="optional-list"></div>
+            <div class="row">
+              <button id="btn-optional-install" class="btn btn--primary">Cài app đã chọn</button>
+              <button id="btn-optional-skip" class="btn">Bỏ qua</button>
+            </div>
+          </div>
           <div class="steps">
-            <button id="btn-setup" class="btn btn--primary">1 · Cài Wine</button>
-            <button id="btn-prefix" class="btn">2 · Tạo ổ C: ảo</button>
-            <button id="btn-provision" class="btn">3 · Cài app mặc định</button>
+            <button id="btn-prefix" class="btn btn--primary hidden">Tạo ổ C: ảo</button>
+            <button id="btn-setup" class="btn hidden">Cài Wine (chỉ bản dev)</button>
+            <button id="btn-provision" class="btn hidden">Cài app mặc định (Firefox)</button>
+            <button id="btn-reset" class="btn hidden">Tạo lại ổ C: (giữ bản cũ)</button>
+            <button id="btn-recheck" class="btn">↻ Kiểm tra lại</button>
+            <button id="btn-restart" class="btn hidden">Khởi động lại DBox</button>
+            <button id="btn-setup-close" class="btn">Đóng</button>
           </div>
           <pre id="setup-log" class="log hidden"></pre>
         </div>
@@ -62,8 +75,8 @@
       </div>
 
       <footer class="taskbar">
-        <button id="btn-start" class="start" title="Start">
-          <svg viewBox="0 0 24 24" width="22" height="22"><path fill="#fff" d="M2 4l9-1.3v8.5H2zM12 2.5L22 1v10.2H12zM2 12.8h9v8.5L2 20zM12 12.8h10V23l-10-1.5z"/></svg>
+        <button id="btn-start" class="start" title="Menu">
+          <img src="/logo.png" width="28" height="28" alt="DBox" draggable="false" />
         </button>
         <div id="tasks" class="tasks"></div>
         <div id="quitbar" class="quitbar hidden">

@@ -4,17 +4,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webk
 
 #desktop {
   position: fixed; inset: 0;
-  background:
-    radial-gradient(ellipse at 35% 40%, #4a79e0 0%, #2f5fd0 35%, #2149b8 70%, #1b3a9a 100%);
+  background: #0a0a2a url("/wallpaper.jpg") center / cover no-repeat;
 }
-.watermark {
-  position: absolute; right: 8%; top: 22%; width: 320px; height: 320px; opacity: .13;
-  background: radial-gradient(circle, #fff 0 38%, transparent 39%);
-  border-radius: 28px; transform: rotate(0deg);
-  -webkit-mask: linear-gradient(#000 0 0);
-}
-.watermark::before { content: "▦"; position: absolute; inset: 0; display: grid; place-items: center;
-  font-size: 220px; color: #fff; background: none; }
 
 .icons {
   position: absolute; top: 14px; left: 10px; bottom: 56px;
@@ -41,7 +32,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webk
   display: flex; align-items: center; padding: 0 10px; gap: 8px;
 }
 .start { width: 38px; height: 34px; border: 0; border-radius: 6px; cursor: pointer;
-  background: linear-gradient(#3b82f6, #1d4ed8); display: grid; place-items: center; }
+  background: transparent; display: grid; place-items: center; }
 .start:hover { filter: brightness(1.12); }
 .tasks { flex: 1; display: flex; justify-content: center; gap: 6px; }
 .task { height: 34px; padding: 0 12px; display: flex; align-items: center; gap: 6px; border-radius: 6px;
@@ -136,3 +127,23 @@ html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webk
 .dbtn--primary { background: #2563eb; color: #fff; border-color: #1d4ed8; }
 .dbtn--danger { background: #dc2626; color: #fff; border-color: #b91c1c; }
 .dbtn:disabled { opacity: .6; cursor: wait; }
+
+/* Thiết lập lần đầu: danh sách kiểm tra */
+.checks { list-style: none; margin: 10px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.chk { display: grid; grid-template-columns: 20px 1fr; gap: 8px; align-items: start; }
+.chk-ico { font-weight: 700; text-align: center; }
+.chk--ok .chk-ico { color: #16a34a; }
+.chk--bad .chk-ico { color: #dc2626; }
+.chk--warn .chk-ico { color: #d97706; }
+.chk--busy .chk-ico { color: #2563eb; }
+.chk-hint { font-size: 11px; color: #64748b; margin-top: 2px; }
+.chk-hint code { background: #e2e8f0; padding: 1px 4px; border-radius: 3px; user-select: text; -webkit-user-select: text; }
+.chk-act { margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; }
+.btn--small { padding: 4px 8px; font-size: 11px; }
+.progress { height: 6px; border-radius: 3px; background: #dbe4f3; overflow: hidden; margin: 8px 0; }
+.progress .bar { height: 100%; width: 35%; background: #2563eb; border-radius: 3px; animation: dbox-slide 1.2s ease-in-out infinite; }
+@keyframes dbox-slide { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+.optional { margin: 8px 0; }
+.optional-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.optional-list label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+.row { display: flex; gap: 8px; }

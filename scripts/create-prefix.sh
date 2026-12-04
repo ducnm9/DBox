@@ -13,9 +13,20 @@ log "Tạo wineprefix tại: $WINEPREFIX (Windows=$WIN_VERSION)"
 if [[ -f "$WINEPREFIX/system.reg" ]]; then
   log "Prefix đã tồn tại, bỏ qua khởi tạo. (Xoá thư mục runtime/prefix nếu muốn làm lại)"
 else
+  # Runtime thiếu Wine Mono (.NET) hoặc Wine Gecko (trình duyệt nhúng): Wine sẽ mở hộp thoại
+  # "install_mono" / "install_gecko" rồi wineboot đứng chờ mãi (rootless nên không thấy hộp).
+  # Chỉ khi khởi tạo, tắt hai DLL đó (mscoree, mshtml = rỗng) để Wine không hỏi. Các app cần
+  # .NET hoặc IE nhúng thì cài add-on sau. Runtime đã kèm đủ add-on thì giữ nguyên như cũ.
+  INIT_OVERRIDES="${WINEDLLOVERRIDES:-}"
+  ADDONS="$(dirname "$WINE_DIR")/share/wine"
+  if [[ ! -d "$ADDONS/mono" || -z "$(ls -A "$ADDONS/mono" 2>/dev/null)" || \
+        ! -d "$ADDONS/gecko" || -z "$(ls -A "$ADDONS/gecko" 2>/dev/null)" ]]; then
+    log "Runtime không kèm Mono/Gecko: khởi tạo không hỏi tải add-on."
+    INIT_OVERRIDES="${INIT_OVERRIDES:+$INIT_OVERRIDES;}mscoree,mshtml="
+  fi
   # Khởi tạo prefix. WINEARCH=win64 để chạy cả app 32/64-bit.
-  WINEARCH=win64 "$WINE" wineboot --init 2>>"$LOG_DIR/prefix.log" || \
-    "$WINEBOOT" --init 2>>"$LOG_DIR/prefix.log" || true
+  WINEDLLOVERRIDES="$INIT_OVERRIDES" WINEARCH=win64 "$WINE" wineboot --init 2>>"$LOG_DIR/prefix.log" || \
+    WINEDLLOVERRIDES="$INIT_OVERRIDES" "$WINEBOOT" --init 2>>"$LOG_DIR/prefix.log" || true
   # Chờ wineserver xong.
   "$WINE_DIR/wineserver" -w 2>/dev/null || true
 fi
@@ -23,11 +34,6 @@ fi
 # Đặt phiên bản Windows qua registry (không cần mở winecfg GUI).
 set_win_version() {
   local v="$1"  # win10 / win7
-  cat > "$RUNTIME_DIR/_winver.reg" <<EOF
-Windows Registry Editor Version 5.00
-
-[HKEY_CURRENT_USER\\Software\\Wine]
-EOF
   WINEDEBUG=-all "$WINE" reg add 'HKCU\Software\Wine' /v Version /d "$v" /f \
     2>>"$LOG_DIR/prefix.log" || true
 }

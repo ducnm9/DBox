@@ -43,8 +43,36 @@ pub fn server_running(prefix: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Tiến trình đang mở file trong thư mục server (theo lsof).
+/// Kết quả không đổi suốt đời tiến trình (thư mục server, tuổi khi quét lần đầu), nhớ lại để
+/// không chạy lại `lsof` / `ps` (hàng trăm ms) mỗi 10 giây. Dọn theo danh sách pid hiện có.
+static USES_CACHE: std::sync::Mutex<Option<std::collections::HashMap<(i32, String), (bool, std::time::Instant)>>> = std::sync::Mutex::new(None);
+
 fn uses_dir(pid: i32, dir_name: &str) -> bool {
+    let key = (pid, dir_name.to_string());
+    // "Có" giữ mãi; "không" chỉ giữ 60 giây (tiến trình mới khởi động có thể chưa mở thư mục server).
+    let hit = USES_CACHE.lock().ok().and_then(|g| g.as_ref().and_then(|m| m.get(&key).copied()));
+    if let Some((b, at)) = hit {
+        if b || at.elapsed().as_secs() < 60 {
+            return b;
+        }
+    }
+    let b = uses_dir_uncached(pid, dir_name);
+    if let Ok(mut g) = USES_CACHE.lock() {
+        g.get_or_insert_with(Default::default).insert(key, (b, std::time::Instant::now()));
+    }
+    b
+}
+
+fn forget_missing(live: &[(i32, String)]) {
+    if let Ok(mut g) = USES_CACHE.lock() {
+        if let Some(m) = g.as_mut() {
+            m.retain(|(pid, _), _| live.iter().any(|(p, _)| p == pid));
+        }
+    }
+}
+
+/// Tiến trình đang mở file trong thư mục server (theo lsof).
+fn uses_dir_uncached(pid: i32, dir_name: &str) -> bool {
     Command::new("/usr/sbin/lsof")
         .args(["-p", &pid.to_string(), "-Fn"])
         .output()
@@ -88,6 +116,7 @@ fn server_age(dir_name: &str) -> Option<u64> {
 
 /// Các tiến trình mồ côi của ổ C: ảo `prefix`. `procs`: (pid, tên exe) của tiến trình Windows.
 pub fn find(prefix: &Path, procs: &[(i32, String)]) -> Vec<Orphan> {
+    forget_missing(procs);
     if procs.is_empty() {
         return vec![];
     }

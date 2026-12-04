@@ -52,6 +52,218 @@ const glyph = (a) => {
   return EMOJI[a.key] || "🪟";
 };
 
+// ---- Thiết lập lần đầu -----------------------------------------------------
+// Tự chạy khi đủ điều kiện: có Wine mà chưa có ổ C: ảo thì tạo luôn, không cần bấm. Hiện danh
+// sách kiểm tra (Rosetta, Accessibility, dung lượng, ổ C:) kèm cách xử lý, tự cập nhật khi đủ.
+const ROSETTA_CMD = "softwareupdate --install-rosetta --agree-to-license";
+const OPTIONAL_KEYS = ["firefox", "7zip", "notepadpp"];
+let pre = null;            // kết quả preflight gần nhất
+let creating = false;      // đang tạo ổ C:
+let createFailed = false;  // đã thử tự tạo và lỗi: đợi người dùng bấm thử lại
+let setupManual = false;   // người dùng tự mở bảng từ Start
+let optionalPending = false; // vừa thiết lập xong trong phiên này: mời cài app tuỳ chọn
+let setupPoll = null;
+let resetArm = null;
+let setupDismissed = false; // người dùng đã đóng bảng: không tự bật lại trong phiên này
+
+function chk(kind, text, hint, actions) {
+  const li = document.createElement("li");
+  li.className = "chk chk--" + kind;
+  const ico = document.createElement("span");
+  ico.className = "chk-ico";
+  ico.textContent = { ok: "✓", bad: "✕", warn: "!", busy: "…" }[kind];
+  const body = document.createElement("div");
+  const t = document.createElement("div");
+  t.textContent = text;
+  body.appendChild(t);
+  if (hint) {
+    const h = document.createElement("div");
+    h.className = "chk-hint";
+    h.textContent = hint;
+    body.appendChild(h);
+  }
+  if (actions?.length) {
+    const row = document.createElement("div");
+    row.className = "chk-act";
+    for (const [label, fn] of actions) {
+      const b = document.createElement("button");
+      b.className = "btn btn--small";
+      b.textContent = label;
+      b.onclick = fn;
+      row.appendChild(b);
+    }
+    body.appendChild(row);
+  }
+  li.append(ico, body);
+  return li;
+}
+
+function setupReady() {
+  const st = state.st;
+  return !!(st && st.wine_installed && st.prefix_ready && pre && pre.rosetta && pre.accessibility);
+}
+
+function renderSetup() {
+  const st = state.st, list = $("#checks");
+  list.innerHTML = "";
+  if (!st || !pre) return;
+  // Wine
+  if (st.wine_installed) list.appendChild(chk("ok", "Wine đã sẵn sàng"));
+  else list.appendChild(chk("bad", "Chưa có Wine",
+    st.dev ? "Bản dev: bấm “Cài Wine” bên dưới." : "Bản cài DBox thiếu phần Wine. Hãy tải lại DBox."));
+  // Rosetta
+  if (pre.rosetta) list.appendChild(chk("ok", "Rosetta 2 đã cài"));
+  else list.appendChild(chk("bad", "Chưa cài Rosetta 2",
+    "Mở Terminal, chạy lệnh: " + ROSETTA_CMD + " (cần mạng). DBox tự chạy tiếp khi cài xong.",
+    [["Sao chép lệnh", async () => { try { await navigator.clipboard.writeText(ROSETTA_CMD); toast("Đã sao chép lệnh."); } catch { toast(ROSETTA_CMD, 6000); } }]]));
+  if (pre.macos_unsupported) list.appendChild(chk("warn", "macOS " + pre.macos + ": Rosetta không còn hỗ trợ app Intel",
+    "DBox dự kiến không chạy được từ macOS 28 trở lên (xem docs/rosetta.md)."));
+  // Dung lượng
+  if (pre.free_gb >= pre.need_gb) list.appendChild(chk("ok", "Dung lượng trống: " + pre.free_gb.toFixed(1) + " GB"));
+  else list.appendChild(chk("warn", "Dung lượng trống thấp: " + pre.free_gb.toFixed(1) + " GB",
+    "Nên còn ít nhất " + pre.need_gb + " GB cho ổ C: ảo và app."));
+  // Ổ C:
+  if (st.prefix_ready) list.appendChild(chk("ok", "Ổ C: ảo đã có"));
+  else if (creating) list.appendChild(chk("busy", "Đang tạo ổ C: ảo…", "Khoảng một phút, đừng đóng DBox."));
+  else if (!st.wine_installed || !pre.rosetta) list.appendChild(chk("bad", "Chưa có ổ C: ảo", "Sẽ tự tạo khi đủ Wine và Rosetta."));
+  else list.appendChild(chk("bad", "Chưa có ổ C: ảo", createFailed ? "Lần tạo trước bị lỗi, xem nhật ký bên dưới." : null));
+  // Accessibility
+  if (pre.accessibility) list.appendChild(chk("ok", "Quyền Accessibility đã cấp"));
+  else list.appendChild(chk("bad", "Chưa cấp quyền Accessibility",
+    "Cần để đặt cửa sổ Windows vào khung DBox. Bật DBox trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Accessibility. " +
+    "Đã bật mà vẫn ✕ (thường sau khi cập nhật DBox): bấm “Đặt lại quyền” rồi cấp lại, hoặc “Khởi động lại DBox”.",
+    [["Cấp quyền…", () => invoke("dock_trusted", { prompt: true }).then(refreshPre)],
+     ["Mở Cài đặt", () => invoke("open_accessibility_settings")],
+     ["Đặt lại quyền", () => invoke("reset_accessibility").then(refreshPre)]]));
+
+  const ready = setupReady();
+  $("#setup-intro").textContent = ready ? "DBox đã sẵn sàng." : "DBox cần vài thứ trước khi dùng:";
+  $("#setup-progress").classList.toggle("hidden", !creating);
+  const showCreate = st.wine_installed && !st.prefix_ready && !creating;
+  $("#btn-prefix").classList.toggle("hidden", !showCreate);
+  $("#btn-prefix").textContent = createFailed ? "Thử tạo lại ổ C: ảo" : "Tạo ổ C: ảo";
+  $("#btn-setup").classList.toggle("hidden", !(st.dev && !st.wine_installed));
+  $("#btn-provision").classList.toggle("hidden", !(st.dev && st.prefix_ready));
+  $("#btn-reset").classList.toggle("hidden", !(st.prefix_ready && !creating));
+  // Luôn đóng được. Chưa đủ điều kiện thì bảng chỉ ẩn đi, mở lại bằng Start → Thiết lập.
+  $("#btn-setup-close").classList.toggle("hidden", optionalPending && ready);
+  $("#btn-setup-close").textContent = ready ? "Đóng" : "Để sau";
+  $("#btn-restart").classList.toggle("hidden", pre.accessibility || creating);
+  renderOptional(ready);
+}
+
+function renderOptional(ready) {
+  const box = $("#optional");
+  const todo = (state.apps || []).filter((a) => a.kind === "catalog" && !a.installed && OPTIONAL_KEYS.includes(a.key));
+  const show = ready && optionalPending && todo.length > 0;
+  box.classList.toggle("hidden", !show);
+  if (!show) return;
+  const listEl = $("#optional-list");
+  if (listEl.dataset.keys === todo.map((a) => a.key).join()) return; // giữ ô đã tích
+  listEl.dataset.keys = todo.map((a) => a.key).join();
+  listEl.innerHTML = "";
+  for (const a of todo) {
+    const l = document.createElement("label");
+    const c = document.createElement("input");
+    c.type = "checkbox"; c.value = a.key; c.checked = a.key === "firefox";
+    l.append(c, document.createTextNode(a.name));
+    listEl.appendChild(l);
+  }
+}
+
+async function refreshPre() {
+  try { pre = await invoke("preflight"); } catch { pre = pre || null; }
+  await updateSetup(true);
+}
+
+async function startCreate() {
+  if (creating) return;
+  creating = true; createFailed = false;
+  renderSetup();
+  try {
+    const out = await invoke("create_prefix");
+    if (out && out.trim()) logLine(out.trim());
+    optionalPending = true;
+    setupManual = false;
+  } catch (e) {
+    createFailed = true;
+    logLine("Lỗi: " + e);
+  }
+  creating = false;
+  await refresh();
+}
+
+// Cập nhật bảng thiết lập theo trạng thái; tự tạo ổ C: khi đủ điều kiện.
+async function updateSetup(skipPre) {
+  const st = state.st;
+  if (!st) return;
+  // Đã đủ và không ai mở bảng: khỏi chạy lại kiểm tra ở mỗi lần làm mới.
+  if (!skipPre && (!pre || !setupReady() || setupManual)) {
+    try { pre = await invoke("preflight"); } catch { /* giữ kết quả cũ */ }
+  }
+  if (!pre) return;
+  if (st.wine_installed && !st.prefix_ready && pre.rosetta && !creating && !createFailed) {
+    startCreate(); // không chờ: tiến độ hiện qua sự kiện + renderSetup
+  }
+  const ready = setupReady();
+  const show = (!ready && !setupDismissed) || setupManual || optionalPending || creating;
+  setupPanel.classList.toggle("hidden", !show);
+  renderSetup();
+  // Chưa đủ: kiểm tra lại mỗi 3 giây (người dùng vừa cài Rosetta / cấp quyền thì tự chạy tiếp).
+  if (!ready && !setupPoll) setupPoll = setInterval(refreshPre, 3000);
+  if (ready && setupPoll) { clearInterval(setupPoll); setupPoll = null; }
+}
+
+listen("setup-progress", (e) => {
+  const { state: s, message } = e.payload || {};
+  if (s === "running") { creating = true; setStatus(message, "busy"); renderSetup(); }
+});
+
+$("#btn-prefix").onclick = () => { createFailed = false; startCreate(); };
+$("#btn-setup").onclick = async () => {
+  logLine("Bắt đầu cài Wine…");
+  try { await invoke("setup_wine"); logLine("Đã chạy nền. Xong thì mở Start → Làm mới."); }
+  catch (e) { logLine("Lỗi: " + e); }
+};
+$("#btn-provision").onclick = async () => {
+  logLine("Cài app mặc định…");
+  try { logLine(await invoke("provision", { key: "default" })); await refresh(); }
+  catch (e) { logLine("Lỗi: " + e); }
+};
+// Tạo lại ổ C:: bấm hai lần (lần hai trong 5 giây) để xác nhận.
+$("#btn-reset").onclick = async () => {
+  const b = $("#btn-reset");
+  if (!resetArm) {
+    b.textContent = "Bấm lần nữa để xác nhận";
+    resetArm = setTimeout(() => { resetArm = null; b.textContent = "Tạo lại ổ C: (giữ bản cũ)"; }, 5000);
+    return;
+  }
+  clearTimeout(resetArm); resetArm = null;
+  b.textContent = "Tạo lại ổ C: (giữ bản cũ)";
+  creating = true; createFailed = false;
+  renderSetup();
+  try { logLine((await invoke("reset_prefix")).trim()); optionalPending = false; }
+  catch (e) { createFailed = true; logLine("Lỗi: " + e); }
+  creating = false;
+  await refresh();
+};
+$("#btn-setup-close").onclick = () => { setupManual = false; optionalPending = false; setupDismissed = true; updateSetup(true); };
+$("#btn-recheck").onclick = () => { logLine("Kiểm tra lại…"); refreshPre().then(() => refresh()); };
+$("#btn-restart").onclick = () => invoke("restart_app");
+$("#btn-optional-skip").onclick = () => { optionalPending = false; setupManual = false; updateSetup(true); };
+$("#btn-optional-install").onclick = async () => {
+  const keys = [...document.querySelectorAll("#optional-list input:checked")].map((c) => c.value);
+  optionalPending = false;
+  $("#btn-optional-install").disabled = true;
+  for (const key of keys) {
+    logLine("Cài " + key + "…");
+    try { logLine((await invoke("provision", { key })).trim()); } catch (e) { logLine("Lỗi: " + e); }
+  }
+  $("#btn-optional-install").disabled = false;
+  setupManual = false;
+  await refresh();
+};
+
 // ---- trạng thái + vẽ desktop ---------------------------------------------
 async function refresh() {
   setStatus("Đang kiểm tra…", "busy");
@@ -66,8 +278,7 @@ async function refresh() {
   const { wine_installed, prefix_ready } = state.st;
   const ready = wine_installed && prefix_ready;
   setStatus(ready ? "Sẵn sàng" : (wine_installed ? "Chưa tạo ổ C:" : "Chưa cài Wine"), ready ? "ok" : "err");
-  if (!ready) setupPanel.classList.remove("hidden");
-  else setupPanel.classList.add("hidden");
+  await updateSetup();
   renderDesktop();
   renderStartMenu();
   renderBackend();
@@ -148,7 +359,7 @@ function renderTasks(list) {
     label.textContent = w.title || w.exe || "Windows";
     t.title = w.exe ? `${w.title} — ${w.exe}` : w.title;
     t.appendChild(label);
-    t.onclick = () => invoke("focus_window", { pid: w.pid, title: w.title }).catch(() => {});
+    t.onclick = () => invoke("focus_window", { pid: w.pid, id: w.id }).catch(() => {});
     tasksEl.appendChild(t);
   }
 }
@@ -207,32 +418,9 @@ document.addEventListener("click", () => {
 });
 startMenu.onclick = (e) => e.stopPropagation();
 $("#btn-refresh").onclick = () => { startMenu.classList.add("hidden"); refresh(); };
-$("#btn-setup-open").onclick = () => { startMenu.classList.add("hidden"); setupPanel.classList.remove("hidden"); };
-
-$("#btn-setup").onclick = async () => {
-  logLine("Bắt đầu cài Wine…");
-  try { await invoke("setup_wine"); logLine("Đã chạy nền. Xong thì mở Start → Làm mới."); }
-  catch (e) { logLine("Lỗi: " + e); }
-};
-$("#btn-prefix").onclick = async () => {
-  logLine("Tạo ổ C: ảo…");
-  try { logLine(await invoke("create_prefix")); await refresh(); }
-  catch (e) { logLine("Lỗi: " + e); }
-};
-$("#btn-provision").onclick = async () => {
-  logLine("Cài app mặc định…");
-  try { logLine(await invoke("provision", { key: "default" })); await refresh(); }
-  catch (e) { logLine("Lỗi: " + e); }
-};
+$("#btn-setup-open").onclick = () => { startMenu.classList.add("hidden"); setupManual = true; setupDismissed = false; refresh(); };
 
 refresh();
-
-// Quyền Accessibility: cần để gắn cửa sổ app Windows vào bên trong DBox.
-invoke("dock_trusted", { prompt: true }).then((ok) => {
-  if (!ok) {
-    toast("Cấp quyền Accessibility cho DBox (Cài đặt hệ thống → Quyền riêng tư & Bảo mật), rồi mở lại DBox.", 9000);
-  }
-}).catch(() => {});
 
 // ---- Thoát: hỏi trước khi đóng các chương trình Windows ---------------------
 // Bước 1: hộp thoại giữa màn hình (DBox nằm trên, cửa sổ Windows tạm không nổi lên).

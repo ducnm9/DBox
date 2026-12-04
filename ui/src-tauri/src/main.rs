@@ -39,12 +39,31 @@ fn run_script(name: &str, args: &[&str]) -> Result<String, String> {
         .map_err(|e| format!("Chạy {} lỗi: {}", name, e))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    let combined = format!("{}{}", stdout, stderr);
+    let combined = strip_ansi(&format!("{}{}", stdout, stderr));
     if out.status.success() {
         Ok(combined)
     } else {
         Err(combined.trim().to_string())
     }
+}
+
+/// Bỏ mã màu ANSI (ESC [ ... m) khỏi đầu ra script: giao diện không hiểu chúng, chỉ hiện chữ rác.
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\u{1b}' && it.peek() == Some(&'[') {
+            it.next();
+            for d in it.by_ref() {
+                if d.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Chạy script dạng nền (cho bước cài Wine lâu), ghi log, trả ngay.
@@ -73,18 +92,52 @@ struct AppStatus {
     wine_installed: bool,
     prefix_ready: bool,
     root: String,
+    /// Chạy từ repo (dev): còn các nút thủ công như "Cài Wine". Bản DBox.app đã kèm Wine.
+    dev: bool,
 }
 
 /// Bộ chạy Wine đang chọn: "staging" (Wine Staging) hoặc "cx" (Wine build từ mã nguồn CrossOver
 /// + DXMT, có D3D10/11). Lựa chọn lưu ở runtime/backend; DBOX_BACKEND ghi đè. Bộ đã chọn mà không
 /// có thì dùng bộ còn lại; chưa chọn thì ưu tiên cx (bản release chỉ kèm cx). Giống scripts/config.sh.
 fn backend() -> String {
+    resolved().backend
+}
+
+/// Kết quả chọn Wine, nhớ lại vài giây: backend(), prefix_dir(), wine_bin() được gọi rất nhiều
+/// (mỗi lệnh, mỗi vòng theo dõi) và mỗi lần đều đọc file + duyệt thư mục. Xoá khi đổi bộ chạy.
+#[derive(Clone)]
+struct Resolved {
+    backend: String,
+    cx: Option<PathBuf>,
+    staging: Option<PathBuf>,
+}
+
+static RESOLVED: std::sync::Mutex<Option<(Instant, Resolved)>> = std::sync::Mutex::new(None);
+const RESOLVED_TTL: Duration = Duration::from_secs(5);
+
+fn resolved() -> Resolved {
+    let mut g = RESOLVED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((t, r)) = g.as_ref() {
+        if t.elapsed() < RESOLVED_TTL {
+            return r.clone();
+        }
+    }
+    let (cx, staging) = (find_cx_wine(), find_staging_wine());
+    let r = Resolved { backend: choose_backend(cx.is_some(), staging.is_some()), cx, staging };
+    *g = Some((Instant::now(), r.clone()));
+    r
+}
+
+fn invalidate_resolved() {
+    *RESOLVED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn choose_backend(cx: bool, staging: bool) -> String {
     let b = std::env::var("DBOX_BACKEND")
         .ok()
         .or_else(|| std::fs::read_to_string(paths::runtime_dir().join("backend")).ok())
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
-    let (cx, staging) = (cx_wine().is_some(), staging_wine().is_some());
     match b.as_str() {
         "staging" if staging || !cx => "staging".into(),
         _ if cx => "cx".into(),
@@ -94,6 +147,10 @@ fn backend() -> String {
 
 /// Bản Wine CrossOver mới nhất đã build (runtime/wine-cx-<phiên bản>/bin/wine).
 fn cx_wine() -> Option<PathBuf> {
+    resolved().cx
+}
+
+fn find_cx_wine() -> Option<PathBuf> {
     // Bản dev: runtime/ của repo. Bản release: runtime/ đi kèm trong DBox.app.
     let mut v: Vec<PathBuf> = paths::wine_dirs()
         .iter()
@@ -110,6 +167,10 @@ fn cx_wine() -> Option<PathBuf> {
 
 /// Wine Staging (bản Gcenx): runtime/wine-staging (scripts/setup-wine.sh) hoặc đã cài vào máy.
 fn staging_wine() -> Option<PathBuf> {
+    resolved().staging
+}
+
+fn find_staging_wine() -> Option<PathBuf> {
     let local = paths::runtime_dir().join("wine-staging/Wine Staging.app/Contents/Resources/wine/bin");
     for n in ["wine64", "wine"] {
         let p = local.join(n);
@@ -155,7 +216,7 @@ fn get_backend() -> BackendInfo {
 
 /// Đổi bộ chạy. Chỉ đổi khi không còn chương trình Windows nào chạy (hai bộ dùng hai ổ C: ảo
 /// khác nhau; app đang chạy thuộc ổ C: ảo cũ).
-#[tauri::command]
+#[tauri::command(async)]
 fn set_backend(name: String) -> Result<BackendInfo, String> {
     if name != "staging" && name != "cx" {
         return Err(format!("Bộ chạy lạ: {name}"));
@@ -171,6 +232,7 @@ fn set_backend(name: String) -> Result<BackendInfo, String> {
         return Err(format!("Hãy đóng các chương trình Windows trước: {}", running.join(", ")));
     }
     std::fs::write(paths::runtime_dir().join("backend"), &name).map_err(|e| e.to_string())?;
+    invalidate_resolved();
     dlog::info("backend", &format!("đổi bộ chạy sang {name} (ổ C: ảo {})", prefix_dir().display()));
     // Ổ C: ảo của bộ mới cũng không được thấy cả ổ cứng Mac, và không mở hộp thoại crash.
     std::thread::spawn(|| {
@@ -188,6 +250,7 @@ fn app_status() -> AppStatus {
         wine_installed: wine_bin().is_some(),
         prefix_ready: prefix_dir().join("system.reg").exists(),
         root: paths::data_dir().display().to_string(),
+        dev: paths::dev_root().is_some(),
     }
 }
 
@@ -217,7 +280,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("Registry", "regedit"),
 ];
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_apps() -> Vec<AppEntry> {
     let mut v: Vec<AppEntry> = BUILTINS
         .iter()
@@ -317,14 +380,163 @@ fn setup_wine() -> Result<(), String> {
     spawn_script("setup-wine.sh", &[])
 }
 
-#[tauri::command]
-async fn create_prefix() -> Result<String, String> {
-    run_script("create-prefix.sh", &[])
+/// Kết quả kiểm tra trước khi dùng (màn hình thiết lập lần đầu).
+#[derive(Serialize)]
+struct Preflight {
+    /// Rosetta 2 chạy được (Wine của DBox là x86_64).
+    rosetta: bool,
+    /// Quyền Accessibility (để gắn cửa sổ Windows vào khung DBox).
+    accessibility: bool,
+    /// Dung lượng trống (GB) ở nơi đặt ổ C: ảo, và mức nên có.
+    free_gb: f64,
+    need_gb: f64,
+    macos: String,
+    /// macOS 28 trở lên: Rosetta không còn chạy app Intel thông thường (docs/rosetta.md).
+    macos_unsupported: bool,
 }
 
+fn rosetta_ok() -> bool {
+    if !cfg!(target_arch = "aarch64") {
+        return true;
+    }
+    Command::new("/usr/bin/arch")
+        .args(["-x86_64", "/usr/bin/true"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn free_gb(path: &Path) -> f64 {
+    // Thư mục chưa tồn tại (chưa tạo ổ C:): đo ở thư mục cha gần nhất còn tồn tại.
+    let mut p = path.to_path_buf();
+    while !p.exists() && p.pop() {}
+    let out = Command::new("df").arg("-k").arg(&p).output().ok();
+    out.and_then(|o| {
+        let t = String::from_utf8_lossy(&o.stdout).to_string();
+        t.lines().nth(1)?.split_whitespace().nth(3)?.parse::<f64>().ok()
+    })
+    .map(|kb| kb / 1024.0 / 1024.0)
+    .unwrap_or(0.0)
+}
+
+#[tauri::command(async)]
+fn preflight() -> Preflight {
+    let macos = Command::new("sw_vers")
+        .arg("-productVersion")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    let major: u32 = macos.split('.').next().and_then(|m| m.parse().ok()).unwrap_or(0);
+    Preflight {
+        rosetta: rosetta_ok(),
+        accessibility: dock_trusted(false),
+        free_gb: free_gb(&paths::runtime_dir()),
+        need_gb: 5.0,
+        macos,
+        macos_unsupported: major >= 28,
+    }
+}
+
+/// Mở đúng trang Accessibility trong Cài đặt hệ thống.
 #[tauri::command]
+fn open_accessibility_settings() {
+    let _ = Command::new("open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        .spawn();
+}
+
+/// Xoá mục Accessibility cũ của DBox rồi xin lại. Dùng khi danh sách đã bật DBox mà vẫn báo chưa
+/// có quyền: bản build ký ad-hoc mới có chữ ký khác, macOS giữ mục cũ không khớp với bản này.
+#[tauri::command(async)]
+fn reset_accessibility(app: tauri::AppHandle) -> bool {
+    let id = app.config().identifier.clone();
+    let _ = Command::new("tccutil").args(["reset", "Accessibility", &id]).output();
+    dlog::info("setup", &format!("đã đặt lại quyền Accessibility của {id}"));
+    dock_trusted(true)
+}
+
+/// Khởi động lại DBox (quyền Accessibility vừa cấp có lúc chỉ có hiệu lực ở lần mở sau).
+#[tauri::command(async)]
+fn restart_app(app: tauri::AppHandle) {
+    kill_wine();
+    QUIT_OK.store(true, Ordering::SeqCst);
+    app.restart();
+}
+
+static PREFIX_BUSY: AtomicBool = AtomicBool::new(false);
+
+fn prefix_ready() -> bool {
+    prefix_dir().join("system.reg").exists()
+}
+
+/// Báo tiến độ thiết lập cho giao diện (sự kiện "setup-progress": step, state, message).
+fn emit_setup(app: &tauri::AppHandle, state: &str, message: &str) {
+    let _ = app.emit("setup-progress", serde_json::json!({ "step": "prefix", "state": state, "message": message }));
+}
+
+/// Tạo ổ C: ảo. Chạy ngoài luồng chính, báo tiến độ; không chạy chồng hai lần.
+#[tauri::command(async)]
+fn create_prefix(app: tauri::AppHandle) -> Result<String, String> {
+    if PREFIX_BUSY.swap(true, Ordering::SeqCst) {
+        return Err("Đang tạo ổ C: ảo, vui lòng chờ.".into());
+    }
+    emit_setup(&app, "running", "Đang tạo ổ C: ảo (khoảng một phút)…");
+    dlog::info("setup", "tạo ổ C: ảo");
+    let r = run_script("create-prefix.sh", &[]);
+    invalidate_resolved();
+    PREFIX_BUSY.store(false, Ordering::SeqCst);
+    // Script có bước `|| true`: kiểm tra lại kết quả thật.
+    let r = match r {
+        Ok(out) if prefix_ready() => Ok(out),
+        Ok(out) => Err(format!("Ổ C: ảo chưa được tạo (không thấy system.reg).\n{}", out.trim())),
+        Err(e) => Err(e),
+    };
+    match &r {
+        Ok(_) => {
+            emit_setup(&app, "ok", "Đã tạo ổ C: ảo.");
+            // Các bước hậu kỳ bị bỏ qua lúc khởi động vì chưa có ổ C: (xem prefix_ready).
+            std::thread::spawn(|| {
+                ensure_prefix_isolation();
+                ensure_crash_config();
+                ensure_vc_runtime_overrides();
+                scan_windowed_configs();
+            });
+        }
+        Err(e) => {
+            dlog::error("setup", &format!("tạo ổ C: ảo lỗi: {e}"));
+            emit_setup(&app, "error", e);
+        }
+    }
+    r
+}
+
+/// "Tạo lại ổ C:": đổi tên ổ C: ảo hiện tại thành `<tên>.old-<giờ>` (không xoá, app và file bên
+/// trong vẫn còn để lấy lại) rồi tạo ổ mới. Từ chối khi còn chương trình Windows đang chạy.
+#[tauri::command(async)]
+fn reset_prefix(app: tauri::AppHandle) -> Result<String, String> {
+    let running = dock::user_programs();
+    if !running.is_empty() {
+        return Err(format!("Hãy đóng các chương trình Windows trước: {}", running.join(", ")));
+    }
+    kill_wine();
+    let p = prefix_dir();
+    let mut kept = String::new();
+    if p.exists() {
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "prefix".into());
+        let old = p.with_file_name(format!("{name}.old-{}", dlog::stamp_compact()));
+        std::fs::rename(&p, &old).map_err(|e| format!("Không đổi tên được ổ C: ảo cũ: {e}"))?;
+        dlog::warn("setup", &format!("ổ C: ảo cũ giữ lại ở {}", old.display()));
+        kept = format!("Ổ C: ảo cũ được giữ ở {}. Xoá thư mục này khi không cần để lấy lại dung lượng.\n", old.display());
+    }
+    invalidate_resolved();
+    create_prefix(app).map(|o| format!("{kept}{o}"))
+}
+
+#[tauri::command(async)]
 // async: chạy ngoài luồng chính, để cài app (có thể mất cả phút) không làm đứng giao diện.
-async fn provision(key: String) -> Result<String, String> {
+fn provision(key: String) -> Result<String, String> {
     if key == "default" {
         run_script("provision-apps.sh", &[])
     } else {
@@ -337,7 +549,7 @@ fn open_desktop() -> Result<(), String> {
     spawn_script("run-desktop.sh", &[])
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_app(
     app: tauri::AppHandle,
     target: String,
@@ -377,10 +589,7 @@ fn start_app(app: tauri::AppHandle, name: &str, target: &str, args: &[String], d
     let args = &args[..];
     // Game cài xong sau lần quét lúc khởi động (vd Garena tải FC Online) cũng được đặt trước khi
     // launcher mở nó (bấm PLAY diễn ra sau khi app này mở).
-    std::thread::spawn(|| {
-        ensure_vc_runtime_overrides();
-        scan_windowed_configs();
-    });
+    rescan_later();
     // Có cửa sổ khi taskbar (dock.rs) thấy cửa sổ cùng pid, hoặc cùng tên file .exe
     // (launcher thường mở game ở tiến trình con; lệnh có sẵn chạy qua start.exe). Chỉ tính
     // cửa sổ của tiến trình MỚI: một bản khác của cùng app có thể đang mở sẵn.
@@ -399,8 +608,8 @@ fn start_app(app: tauri::AppHandle, name: &str, target: &str, args: &[String], d
 }
 
 /// Xuất báo cáo lỗi (zip trong ~/Downloads) rồi chỉ ra nó trong Finder. run_id: chỉ lần chạy đó.
-#[tauri::command]
-async fn export_report(run_id: Option<u64>) -> Result<String, String> {
+#[tauri::command(async)]
+fn export_report(run_id: Option<u64>) -> Result<String, String> {
     let wine = wine_bin();
     let out = report::export(&prefix_dir(), wine.as_deref(), run_id).map_err(|e| {
         dlog::error("report", &e);
@@ -422,7 +631,7 @@ fn wine_proc_list() -> Vec<(i32, String)> {
 }
 
 /// Tắt các tiến trình Wine mồ côi (đã mất wineserver, không còn phản hồi).
-#[tauri::command]
+#[tauri::command(async)]
 fn kill_orphans(pids: Vec<i32>) -> usize {
     let n = orphan::kill_all(&prefix_dir(), &wine_proc_list(), &pids);
     dlog::warn("orphan", &format!("đã tắt {n} tiến trình mồ côi {pids:?}"));
@@ -449,8 +658,8 @@ fn watch_orphans(app: tauri::AppHandle) {
 }
 
 /// Người dùng thả file/thư mục vào DBox: chép vào ổ C: ảo, trả việc cần làm tiếp cho từng mục.
-#[tauri::command]
-async fn import_drop(paths: Vec<String>) -> Vec<Result<importer::Imported, String>> {
+#[tauri::command(async)]
+fn import_drop(paths: Vec<String>) -> Vec<Result<importer::Imported, String>> {
     let prefix = prefix_dir();
     paths
         .iter()
@@ -490,6 +699,9 @@ fn open_log(path: String) -> Result<(), String> {
 /// qua đường dẫn \\?\unix\. Việc này bỏ đường truy cập thông thường, không thay cho sandbox.
 pub(crate) fn ensure_prefix_isolation() -> Vec<String> {
     let mut removed = vec![];
+    if !prefix_ready() {
+        return removed;
+    }
     // Thư mục người dùng phải có thật trong ổ C: ảo (trình cài tạo shortcut vào Desktop; ổ C: ảo
     // tạo bằng wineboot trực tiếp có thể thiếu). Không tạo symlink ra thư mục thật của Mac.
     let user = std::env::var("USER").unwrap_or_default();
@@ -523,6 +735,10 @@ pub(crate) fn ensure_prefix_isolation() -> Vec<String> {
 /// Tắt hộp thoại crash của winedbg trong ổ C: ảo (nếu chưa tắt). Khi bật, app crash sẽ treo
 /// mãi chờ một hộp thoại không hiện ra ở chế độ rootless. Chạy nền lúc DBox khởi động.
 fn ensure_crash_config() {
+    // Chưa có ổ C: ảo thì chưa chạy wine: Wine sẽ tự tạo ổ C: ngầm, tranh với nút "Tạo ổ C:".
+    if !prefix_ready() {
+        return;
+    }
     let user_reg = prefix_dir().join("user.reg");
     let txt = std::fs::read_to_string(&user_reg).unwrap_or_default();
     // Không cho app đổi độ phân giải thật của Mac (app chỉ "tưởng" đã đổi). Game toàn màn hình
@@ -554,6 +770,9 @@ fn ensure_crash_config() {
 fn ensure_vc_runtime_overrides() {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if !prefix_ready() {
+        return;
+    }
     let found = importer::bundled_vc_runtime(&prefix_dir().join("drive_c"));
     let reg = std::fs::read_to_string(prefix_dir().join("user.reg")).unwrap_or_default().to_ascii_lowercase();
     let new: Vec<_> = found
@@ -583,6 +802,30 @@ fn ensure_vc_runtime_overrides() {
 
 /// File cấu hình game cần ép dạng cửa sổ (tìm khi quét ổ C:, xem importer::WINDOWED_RULES).
 static WINDOWED_CONFIGS: std::sync::Mutex<Vec<(PathBuf, &'static str, &'static str)>> = std::sync::Mutex::new(vec![]);
+
+/// Quét nền khi mở app, nhưng không quá một lần mỗi 30 giây và không chạy chồng nhau: việc quét
+/// duyệt sâu cả ổ C: ảo, không nên chạy lại cho mỗi lần bấm mở app.
+fn rescan_later() {
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if last.map(|t| t.elapsed() < Duration::from_secs(30)).unwrap_or(false) {
+            // Quét vừa xong: chỉ đặt lại các file đã biết (vài file nhỏ).
+            std::thread::spawn(enforce_windowed);
+            return;
+        }
+        if BUSY.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
+    std::thread::spawn(|| {
+        ensure_vc_runtime_overrides();
+        scan_windowed_configs();
+        BUSY.store(false, Ordering::SeqCst);
+    });
+}
 
 /// Quét lại ổ C: tìm file cấu hình của các game đã biết, rồi đặt chúng về dạng cửa sổ.
 fn scan_windowed_configs() {
@@ -635,13 +878,13 @@ fn wine_windows() -> Vec<dock::Task> {
 }
 
 /// Bấm vào taskbar: đưa cửa sổ đó lên trước.
-#[tauri::command]
-fn focus_window(pid: i32, title: String) {
-    dock::focus(pid, &title);
+#[tauri::command(async)]
+fn focus_window(pid: i32, id: usize) {
+    dock::focus(pid, id);
 }
 
 /// Chương trình Windows còn đang chạy (cho hộp thoại thoát).
-#[tauri::command]
+#[tauri::command(async)]
 fn running_programs() -> Vec<String> {
     dock::user_programs()
 }
@@ -671,8 +914,8 @@ fn kill_wine() {
 ///   (Không dùng `wineboot -e`: nó hiện hộp thoại "Waiting for Program" của Wine đè lên
 ///   câu hỏi lưu file sau 5 giây, và tắt nó giữa chừng thì chương trình không đóng được.)
 /// force=true: tắt ngay mọi tiến trình Wine rồi thoát.
-#[tauri::command]
-async fn quit_all(app: tauri::AppHandle, force: bool) -> Result<Vec<String>, String> {
+#[tauri::command(async)]
+fn quit_all(app: tauri::AppHandle, force: bool) -> Result<Vec<String>, String> {
     dlog::info("quit", &format!("thoát DBox (force={force}), đang chạy: {:?}", dock::user_programs()));
     apprun::mark_all_closing();
     if !force {
@@ -731,14 +974,9 @@ fn open_c_drive() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-fn tail_log(name: String) -> String {
-    let p: PathBuf = if Path::new(&name).is_absolute() {
-        PathBuf::from(&name)
-    } else {
-        paths::script_log_dir().join(&name)
-    };
-    std::fs::read_to_string(&p).unwrap_or_default()
+/// Tên hiển thị: bản chạy từ repo (dev) thêm "(dev)" để không nhầm với bản đã cài.
+fn app_title() -> &'static str {
+    if paths::dev_root().is_some() { "DBox (dev)" } else { "DBox" }
 }
 
 /// Menu macOS của DBox. Mục Quit mặc định của Tauri tắt app ngay (không qua
@@ -747,7 +985,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let quit = MenuItem::with_id(app, "quit", "Thoát DBox", true, Some("CmdOrCtrl+Q"))?;
     let app_menu = Submenu::with_items(
         app,
-        "DBox",
+        app_title(),
         true,
         &[
             &PredefinedMenuItem::about(app, Some("Giới thiệu DBox"), None)?,
@@ -801,6 +1039,14 @@ fn main() {
         std::process::exit(code);
     }
     tauri::Builder::default()
+        // Phải đăng ký đầu tiên. Hai bản DBox cùng chạy sẽ tranh cửa sổ Wine và bản này thoát
+        // sẽ giết app của bản kia: mở lần hai chỉ đưa cửa sổ đang có lên trước.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
         .menu(build_menu)
         .on_menu_event(|app, event| {
             if event.id() == "quit" && !should_block_quit(app) {
@@ -808,6 +1054,9 @@ fn main() {
             }
         })
         .setup(|_app| {
+            if let Some(w) = _app.get_webview_window("main") {
+                let _ = w.set_title(app_title());
+            }
             dock::start(_app.handle().clone());
             dlog::info("dbox", &format!("khởi động DBox {} (ổ C: ảo {})", env!("CARGO_PKG_VERSION"), prefix_dir().display()));
             std::thread::spawn(|| {
@@ -876,10 +1125,14 @@ fn main() {
             setup_wine,
             create_prefix,
             provision,
+            preflight,
+            open_accessibility_settings,
+            reset_accessibility,
+            restart_app,
+            reset_prefix,
             open_desktop,
             open_app,
             open_c_drive,
-            tail_log
         ])
         .build(tauri::generate_context!())
         .expect("Lỗi khởi chạy DBox")
@@ -895,4 +1148,22 @@ fn main() {
             RunEvent::Exit => kill_wine(),
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bo_ma_mau_ansi() {
+        assert_eq!(strip_ansi("\u{1b}[1;31m[DBox]\u{1b}[0m lỗi tiếng Việt"), "[DBox] lỗi tiếng Việt");
+        assert_eq!(strip_ansi("không có mã màu"), "không có mã màu");
+    }
+
+    #[test]
+    fn dung_luong_trong_va_rosetta() {
+        // Thư mục chưa tồn tại: đo ở thư mục cha gần nhất.
+        assert!(free_gb(Path::new("/tmp/dbox-khong-ton-tai/a/b")) > 0.0);
+        let _ = rosetta_ok(); // không panic; kết quả tuỳ máy
+    }
 }

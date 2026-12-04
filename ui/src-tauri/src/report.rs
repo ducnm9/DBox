@@ -49,7 +49,39 @@ pub fn redact(text: &str, home: &str, user: &str) -> String {
     if user.len() >= 3 {
         t = t.replace(user, "<user>");
     }
-    t
+    redact_secrets(&t)
+}
+
+fn is_secret_name(w: &str) -> bool {
+    let l = w.to_ascii_lowercase();
+    ["token", "password", "passwd", "secret", "apikey", "api_key"].iter().any(|k| l.contains(k))
+}
+
+/// Ẩn giá trị của tham số nhạy cảm: `token=abc`, `-garenaToken abc`, `--password abc`.
+pub fn redact_secrets(text: &str) -> String {
+    text.split('\n')
+        .map(|line| {
+            let mut hide_next = false;
+            line.split(' ')
+                .map(|w| {
+                    if hide_next && !w.is_empty() {
+                        hide_next = false;
+                        return "<hidden>".to_string();
+                    }
+                    if let Some((k, _)) = w.split_once('=') {
+                        if is_secret_name(k) {
+                            return format!("{k}=<hidden>");
+                        }
+                    } else if w.starts_with('-') && is_secret_name(w) {
+                        hide_next = true;
+                    }
+                    w.to_string()
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn system_info(prefix: &Path, wine: Option<&Path>) -> String {
@@ -65,7 +97,7 @@ fn system_info(prefix: &Path, wine: Option<&Path>) -> String {
         Some(w) => s += &format!("Wine      : {} ({})\n", sh(w.to_str().unwrap_or("wine"), &["--version"]), w.display()),
         None => s += "Wine      : chưa cài\n",
     }
-    s += &format!("Ổ C: ảo   : {} ({})\n", prefix.display(), sh("du", &["-sh", prefix.to_str().unwrap_or("")]).split('\t').next().unwrap_or("?"));
+    s += &format!("Ổ C: ảo   : {} ({})\n", prefix.display(), if prefix.exists() { "có" } else { "chưa tạo" });
     s += &format!("wineserver: {}\n", if crate::orphan::server_running(prefix) { "đang chạy" } else { "không chạy" });
     s += "Ổ đĩa ảo  :\n";
     if let Ok(rd) = std::fs::read_dir(prefix.join("dosdevices")) {
@@ -167,6 +199,13 @@ mod tests {
         assert_eq!(redact(t, "/Users/an", "an"), "log: ~/Sites/x.exe C:\\users\\an\\Desktop user=an");
         let t = "/Users/nguyen/Sites/a.exe C:\\users\\nguyen\\Desktop";
         assert_eq!(redact(t, "/Users/nguyen", "nguyen"), "~/Sites/a.exe C:\\users\\<user>\\Desktop");
+    }
+
+    #[test]
+    fn an_token_va_mat_khau() {
+        let t = "fczf.exe -garenaToken abc123 -lang vi\nurl?token=xyz&a=1 password=hunter2 --password pw ok";
+        let r = redact_secrets(t);
+        assert_eq!(r, "fczf.exe -garenaToken <hidden> -lang vi\nurl?token=<hidden> password=<hidden> --password <hidden> ok");
     }
 
     #[test]

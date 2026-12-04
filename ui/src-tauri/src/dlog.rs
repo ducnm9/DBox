@@ -76,14 +76,25 @@ extern "C" {
     fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
 }
 
-pub fn timestamp() -> String {
+/// Giờ địa phương dạng gọn YYYYMMDD-HHMMSS (dùng đặt tên file, không cần chạy `date`).
+pub fn stamp_compact() -> String {
+    let (tm, _) = local_now();
+    format!("{:04}{:02}{:02}-{:02}{:02}{:02}", tm.year + 1900, tm.mon + 1, tm.mday, tm.hour, tm.min, tm.sec)
+}
+
+fn local_now() -> (Tm, u32) {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     let secs = now.as_secs() as i64;
     let mut tm = Tm { sec: 0, min: 0, hour: 0, mday: 0, mon: 0, year: 0, wday: 0, yday: 0, isdst: 0, gmtoff: 0, zone: std::ptr::null() };
     unsafe { localtime_r(&secs, &mut tm) };
+    (tm, now.subsec_millis())
+}
+
+pub fn timestamp() -> String {
+    let (tm, ms) = local_now();
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
-        tm.year + 1900, tm.mon + 1, tm.mday, tm.hour, tm.min, tm.sec, now.subsec_millis()
+        tm.year + 1900, tm.mon + 1, tm.mday, tm.hour, tm.min, tm.sec, ms
     )
 }
 

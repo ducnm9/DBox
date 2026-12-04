@@ -5,7 +5,7 @@
 //   ~/Library/Logs/DBox/apps/<tên>-<thời gian>.log  (giữ MAX_LOGS lần gần nhất, tối đa MAX_LOG_BYTES)
 //   đầu file: bối cảnh (macOS, Wine, file .exe 32/64-bit, DirectX nó dùng, biến môi trường Wine).
 // Sự kiện "app-run" gửi lên UI mỗi khi trạng thái đổi.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -259,14 +259,24 @@ fn missing_dll_hint(dll: &str) -> &'static str {
 
 /// Đọc kiến trúc và danh sách DLL import của file .exe. None nếu không phải PE.
 pub fn inspect_exe(path: &Path) -> Option<ExeInfo> {
-    let data = std::fs::read(path).ok()?;
-    let u16at = |o: usize| data.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
-    let u32at = |o: usize| data.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-    if data.get(0..2)? != b"MZ" {
+    // Chỉ đọc đúng các đoạn cần (header, bảng section, import) bằng seek: game có thể nặng
+    // hàng trăm MB, không nên nạp cả file vào RAM.
+    use std::io::{Read, Seek, SeekFrom};
+    let file = std::cell::RefCell::new(std::fs::File::open(path).ok()?);
+    let read_at = |o: usize, n: usize| -> Option<Vec<u8>> {
+        let mut f = file.borrow_mut();
+        f.seek(SeekFrom::Start(o as u64)).ok()?;
+        let mut buf = vec![];
+        Read::by_ref(&mut *f).take(n as u64).read_to_end(&mut buf).ok()?;
+        (buf.len() == n).then_some(buf)
+    };
+    let u16at = |o: usize| read_at(o, 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32at = |o: usize| read_at(o, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    if read_at(0, 2)? != b"MZ" {
         return None;
     }
     let pe = u32at(0x3c)? as usize;
-    if data.get(pe..pe + 4)? != b"PE\0\0" {
+    if read_at(pe, 4)? != b"PE\0\0" {
         return None;
     }
     let machine = u16at(pe + 4)?;
@@ -306,8 +316,16 @@ pub fn inspect_exe(path: &Path) -> Option<ExeInfo> {
                     break;
                 }
                 if let Some(no) = rva_to_off(name_rva) {
-                    let end = data[no..].iter().position(|&b| b == 0).unwrap_or(0);
-                    imports.push(String::from_utf8_lossy(&data[no..no + end]).to_ascii_lowercase());
+                    // Tên DLL ngắn: đọc tối đa 256 byte (có thể ngắn hơn nếu sát cuối file).
+                    let mut tail = vec![];
+                    {
+                        let mut f = file.borrow_mut();
+                        if f.seek(SeekFrom::Start(no as u64)).is_err() || Read::by_ref(&mut *f).take(256).read_to_end(&mut tail).is_err() {
+                            break;
+                        }
+                    }
+                    let end = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
+                    imports.push(String::from_utf8_lossy(&tail[..end]).to_ascii_lowercase());
                 }
                 o += 20;
             }
@@ -356,12 +374,7 @@ fn exe_findings(info: &ExeInfo) -> Vec<Finding> {
 // ---- Chạy và theo dõi -------------------------------------------------------------
 
 fn now_stamp() -> String {
-    Command::new("date")
-        .arg("+%Y%m%d-%H%M%S")
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_else(|| "0".into())
+    crate::dlog::stamp_compact()
 }
 
 fn slug(name: &str) -> String {
@@ -396,19 +409,43 @@ fn sh(cmd: &str, args: &[&str]) -> String {
         .unwrap_or_default()
 }
 
+/// Thông tin máy: không đổi khi DBox đang chạy, chỉ hỏi hệ thống một lần
+/// (mỗi lần hỏi là vài tiến trình con, làm chậm lúc mở app).
+fn mac_info() -> &'static str {
+    static INFO: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    INFO.get_or_init(|| {
+        format!(
+            "{} ({}), {}",
+            sh("sw_vers", &["-productVersion"]),
+            sh("sw_vers", &["-buildVersion"]),
+            sh("sysctl", &["-n", "machdep.cpu.brand_string"])
+        )
+    })
+}
+
+/// Phiên bản Wine (`wine --version` mất cả trăm ms): nhớ theo đường dẫn file.
+fn wine_version(wine: &Path) -> String {
+    static CACHE: std::sync::Mutex<Option<HashMap<PathBuf, String>>> = std::sync::Mutex::new(None);
+    if let Some(v) = CACHE.lock().ok().and_then(|g| g.as_ref().and_then(|m| m.get(wine).cloned())) {
+        return v;
+    }
+    let v = sh(wine.to_str().unwrap_or("wine"), &["--version"]);
+    if !v.is_empty() {
+        if let Ok(mut g) = CACHE.lock() {
+            g.get_or_insert_with(HashMap::new).insert(wine.to_path_buf(), v.clone());
+        }
+    }
+    v
+}
+
 /// Bối cảnh ghi ở đầu mỗi file log.
 fn header(name: &str, target: &str, args: &[String], info: &Option<ExeInfo>, wine: &Path, env: &[(String, String)]) -> String {
     let mut h = String::new();
     h += &format!("# DBox: {name}\n");
-    h += &format!("# thời gian   : {}\n", sh("date", &["+%Y-%m-%d %H:%M:%S %z"]));
+    h += &format!("# thời gian   : {}\n", crate::dlog::timestamp());
     h += &format!("# lệnh        : {target} {}\n", args.join(" "));
-    h += &format!(
-        "# macOS       : {} ({}), {}\n",
-        sh("sw_vers", &["-productVersion"]),
-        sh("sw_vers", &["-buildVersion"]),
-        sh("sysctl", &["-n", "machdep.cpu.brand_string"])
-    );
-    h += &format!("# Wine        : {} ({})\n", sh(wine.to_str().unwrap_or("wine"), &["--version"]), wine.display());
+    h += &format!("# macOS       : {}\n", mac_info());
+    h += &format!("# Wine        : {} ({})\n", wine_version(wine), wine.display());
     match info {
         Some(i) => {
             h += &format!("# exe         : {}, DLL đồ hoạ: {}\n", i.arch, if i.graphics.is_empty() { "(không import trực tiếp)".into() } else { i.graphics.join(", ") });
@@ -462,7 +499,14 @@ pub fn launch(
     let dir = logs_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("Không tạo được thư mục log {}: {e}", dir.display()))?;
     rotate(&dir);
-    let log_path = dir.join(format!("{}{}-{}.log", slug(name), if diag.is_some() { "-chandoan" } else { "" }, now_stamp()));
+    // Thêm số thứ tự nếu file đã tồn tại (hai lần mở trong cùng một giây không ghi đè log nhau).
+    let base = format!("{}{}-{}", slug(name), if diag.is_some() { "-chandoan" } else { "" }, now_stamp());
+    let mut log_path = dir.join(format!("{base}.log"));
+    let mut n = 2;
+    while log_path.exists() {
+        log_path = dir.join(format!("{base}-{n}.log"));
+        n += 1;
+    }
 
     let exe_path = Path::new(target);
     let info = if exe_path.is_absolute() { inspect_exe(exe_path) } else { None };
