@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { setupImportDialog, startImport, pickAndImport } from "./import-dialog.js";
 
 const $ = (s) => document.querySelector(s);
 const iconsEl = $("#icons");
@@ -376,7 +377,7 @@ reportViewport();
 
 // Khi đang mở Start menu / hộp thoại / thiết lập: báo dock.rs đừng nâng cửa sổ Windows
 // lên che chúng. Theo dõi class "hidden" nên mọi lớp phủ mới chỉ cần thêm vào danh sách.
-const overlays = ["#startmenu", "#quit", "#setup", "#ctxmenu"].map((s) => document.querySelector(s));
+const overlays = ["#startmenu", "#quit", "#setup", "#ctxmenu", "#import"].map((s) => document.querySelector(s));
 let overlayOpen = null;
 function syncOverlay() {
   const open = overlays.some((el) => !el.classList.contains("hidden"));
@@ -598,8 +599,7 @@ window.addEventListener("unhandledrejection", (e) => {
 });
 
 // ---- Thả file vào DBox: chép vào ổ C: ảo rồi cài/chạy -------------------------
-// importer.rs quyết định: file cài -> Downloads\DBox rồi chạy; .exe thường -> Desktop rồi chạy;
-// .zip -> giải nén; thư mục -> Desktop (có file cài thì chạy).
+// importplan.rs phân loại, hộp thoại xác nhận trước khi chép/chạy (xem import-dialog.js).
 const dropzone = $("#dropzone");
 getCurrentWebview().onDragDropEvent((e) => {
   const t = e.payload.type;
@@ -609,20 +609,11 @@ getCurrentWebview().onDragDropEvent((e) => {
 });
 listen("debug-drop", (e) => handleDrop(e.payload)); // chỉ bản dev (DBOX_AUTODROP)
 
-async function handleDrop(paths) {
-  if (!state.st?.prefix_ready) { toast("Hãy hoàn tất thiết lập trước."); return; }
-  invoke("ui_log", { level: "info", msg: `thả ${paths.length} mục: ${paths.join(" | ")}` }).catch(() => {});
-  toast(`Đang chép ${paths.length} mục vào ổ C: ảo…`, 4000);
-  let results;
-  try { results = await invoke("import_drop", { paths }); }
-  catch (err) { toast("Lỗi: " + err, 6000); return; }
-  await refresh(); // icon mới (app, thư mục) hiện ngay trên desktop
-  for (const r of results) {
-    if (r.Err) { toast("Không nhập được: " + r.Err, 7000); continue; }
-    const it = r.Ok;
-    if (!it.launch) { toast(it.message, 5000); continue; }
-    toast(`${it.message}: ${it.launch.name}`, 4000);
-    invoke("open_app", { target: it.launch.target, name: it.launch.name, args: it.launch.args, loose: it.launch.loose })
-      .catch((err) => toast("Lỗi: " + err, 6000));
-  }
-}
+// Hộp thoại xác nhận nằm ở import-dialog.js; ở đây chỉ kiểm tra đã thiết lập xong.
+setupImportDialog({ refresh: () => refresh(), ready: () => {
+  if (state.st?.prefix_ready) return true;
+  toast("Hãy hoàn tất thiết lập trước.");
+  return false;
+} });
+function handleDrop(paths) { return startImport(paths); }
+$("#btn-open-file").onclick = () => { startMenu.classList.add("hidden"); pickAndImport(); };
