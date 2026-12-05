@@ -4,7 +4,7 @@ All notable changes to DBox are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-05
 
 ### Added
 - Per-game DXMT settings (`DXMT_RULES` in `importer.rs`). DBox writes `dxmt.conf` next to a known
@@ -13,6 +13,16 @@ All notable changes to DBox are listed here. The format follows
 - FC Online (`fczf.exe`): `d3d11.preferredMaxFrameRate = 60` for even frame pacing, and
   `dxmt.shaderMetalVersion = 310` after the game hung the GPU on a command buffer that never
   completed with Metal 3.2 shaders. One full match ran smoothly with these settings.
+- `scripts/game-probe.py <exe>`: read-only probe of a running or frozen game (CPU, RAM, GPU use,
+  time since the game's last GPU submission, threads stuck waiting on the GPU, `dxmt.conf`, shader
+  caches, leftover processes such as anti-cheat). Saves a `sample` next to the app logs.
+- Game tuning workflow for agents (`.kiro/skills/game-tuning/`): identify, baseline, diagnose,
+  one knob at a time, encode as a per-game rule, confirm. `KNOBS.md` lists every setting.
+- Research notes: Wine customization points and performance (`docs/research/`).
+
+### Changed
+- FC Online status: playable (one full match). Notes on the GPU hang and on XIGNCODE3 processes
+  left behind after killing a frozen game (error `E0191014` on the next launch).
 
 ## [0.2.0] - 2026-12-05
 
