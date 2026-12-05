@@ -4,6 +4,16 @@ All notable changes to DBox are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Per-game DXMT settings (`DXMT_RULES` in `importer.rs`). DBox writes `dxmt.conf` next to a known
+  game exe, where DXMT reads it from the working directory, so the settings reach games that a
+  launcher starts. A file without DBox's marker line belongs to the user and is never overwritten.
+- FC Online (`fczf.exe`): `d3d11.preferredMaxFrameRate = 60` for even frame pacing, and
+  `dxmt.shaderMetalVersion = 310` after the game hung the GPU on a command buffer that never
+  completed with Metal 3.2 shaders. One full match ran smoothly with these settings.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added

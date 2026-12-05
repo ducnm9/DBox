@@ -117,6 +117,7 @@ Applied by `scripts/create-prefix.sh` and checked again at every DBox start:
 | Embedded Chromium | `libcef.dll` within 3 folder levels of the exe | add `--disable-gpu --disable-gpu-compositing` | CEF's GPU compositing renders a black content area under Wine on macOS (Garena) |
 | Bundled VC++ runtime | `vcruntime140.dll` next to the exe | `AppDefaults\<exe>\DllOverrides` = `native,builtin` for the bundled runtime DLLs | Themida-protected programs fail with Wine's builtin runtime (FC Online launcher spins at 99% CPU) |
 | Windowed mode | `WINDOWED_RULES` table (FC Online: `customoptions.ini FULLSCREEN=0`) | rewrite the config at startup, at each launch and every 10 s | fullscreen games cover the Mac screen above every window |
+| DXMT per-game config | `DXMT_RULES` table (FC Online: `fczf.exe`) | write `dxmt.conf` next to the exe (DXMT reads it from the working directory), only if missing or created by DBox | FC Online runs uncapped and CPU-bound under Rosetta; `d3d11.preferredMaxFrameRate = 60` lets Metal pace frames evenly |
 
 The rules are keyed on files found by scanning the C: drive, so they also apply when another
 launcher starts the program. `docs/research/fc-online-case-study.md` explains how each FC Online

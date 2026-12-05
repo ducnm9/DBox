@@ -863,9 +863,16 @@ fn rescan_later() {
 
 /// Quét lại ổ C: tìm file cấu hình của các game đã biết, rồi đặt chúng về dạng cửa sổ.
 fn scan_windowed_configs() {
-    let found = importer::windowed_configs(&prefix_dir().join("drive_c"));
+    let drive_c = prefix_dir().join("drive_c");
+    let found = importer::windowed_configs(&drive_c);
     *WINDOWED_CONFIGS.lock().unwrap_or_else(|e| e.into_inner()) = found;
     enforce_windowed();
+    // Cùng lượt quét: cấu hình hiệu năng DXMT theo game (dxmt.conf cạnh exe game).
+    for (path, body) in importer::dxmt_configs(&drive_c) {
+        if importer::write_dxmt_conf(&path, body) {
+            dlog::info("compat", &format!("cấu hình DXMT cho game: {}", path.display()));
+        }
+    }
 }
 
 /// Đặt lại các file cấu hình đã biết về dạng cửa sổ (chỉ đọc vài file nhỏ: gọi định kỳ được).

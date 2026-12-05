@@ -200,6 +200,64 @@ pub fn windowed_configs(drive_c: &Path) -> Vec<(PathBuf, &'static str, &'static 
     out
 }
 
+/// Dòng đầu của file dxmt.conf do DBox tạo. File không có dòng này là của người dùng: không ghi đè.
+pub const DXMT_CONF_MARK: &str = "# DBox: file này do DBox tạo. Xoá dòng này để DBox không ghi đè.";
+
+/// Cấu hình DXMT theo game: (exe đánh dấu đúng game, nội dung dxmt.conf). DXMT đọc `dxmt.conf`
+/// trong thư mục làm việc của tiến trình (src/util/config/config.cpp, DXMT v0.80); game do
+/// launcher mở nên biến môi trường DXMT_* không chắc tới được game, file thì luôn tới.
+/// Mục `[exe]` giới hạn cấu hình cho đúng exe đó.
+pub const DXMT_RULES: &[(&str, &str)] = &[
+    // FC Online: game không giới hạn FPS (FRAMELIMIT=0) và nghẽn ở CPU (Rosetta), nên thời gian
+    // khung hình dao động. Để Metal (CoreAnimation) giữ nhịp 60 khung/giây: khung đều, đỡ giật.
+    // 60 là ước số của 120 Hz (màn hình MacBook) và 60 Hz (màn hình ngoài) như DXMT yêu cầu.
+    // shaderMetalVersion=310: dịch shader sang Metal 3.1 thay vì 3.2 (mặc định trên macOS 15+).
+    // Thử nghiệm: FC Online làm GPU kẹt ở một gói lệnh không bao giờ xong (GPU 99% đến khi tắt
+    // game, 2026-12-05); đổi phiên bản Metal của shader để xem có tránh được shader lỗi không.
+    ("fczf.exe", "[fczf.exe]\nd3d11.preferredMaxFrameRate = 60\ndxmt.shaderMetalVersion = 310\n"),
+];
+
+/// Tìm thư mục game khớp DXMT_RULES: (đường dẫn dxmt.conf, nội dung mong muốn).
+pub fn dxmt_configs(drive_c: &Path) -> Vec<(PathBuf, &'static str)> {
+    fn walk(d: &Path, depth: u32, out: &mut Vec<(PathBuf, &'static str)>) {
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        let mut names = std::collections::HashSet::new();
+        let mut subdirs = vec![];
+        for e in rd.flatten() {
+            let Ok(ft) = e.file_type() else { continue };
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            if ft.is_dir() {
+                if depth > 0 && name != "windows" {
+                    subdirs.push(e.path());
+                }
+            } else if ft.is_file() {
+                names.insert(name);
+            }
+        }
+        for (marker, body) in DXMT_RULES {
+            if names.contains(*marker) {
+                out.push((d.join("dxmt.conf"), *body));
+            }
+        }
+        for s in subdirs {
+            walk(&s, depth - 1, out);
+        }
+    }
+    let mut out = vec![];
+    walk(drive_c, 8, &mut out);
+    out
+}
+
+/// Ghi dxmt.conf nếu chưa có, hoặc nếu là file DBox tạo mà nội dung đã cũ.
+/// Không đụng file người dùng tự viết (thiếu dòng DXMT_CONF_MARK). Trả true nếu đã ghi.
+pub fn write_dxmt_conf(path: &Path, body: &str) -> bool {
+    let want = format!("{DXMT_CONF_MARK}\n{body}");
+    match std::fs::read_to_string(path) {
+        Ok(cur) if cur == want || !cur.starts_with(DXMT_CONF_MARK) => false,
+        _ => std::fs::write(path, want).is_ok(),
+    }
+}
+
 /// Đặt `key=val` trong file kiểu ini (giữ nguyên các dòng khác và kiểu xuống dòng).
 /// Trả true nếu đã sửa file.
 pub fn set_ini_value(path: &Path, key: &str, val: &str) -> bool {
@@ -527,6 +585,31 @@ mod tests {
             "FULLSCREEN=0\r\nSCREEN_WIDTH=1280\r\nACTIVATED_FULLSCREEN_DISPLAY=0\r\n"
         );
         assert!(!set_ini_value(&ini, "FULLSCREEN", "0")); // đã đúng: không ghi lại
+        let _ = std::fs::remove_dir_all(&c);
+    }
+
+    #[test]
+    fn cau_hinh_dxmt_theo_game() {
+        let c = std::env::temp_dir().join(format!("dbox-dxmt-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&c);
+        let game = c.join("Garena/Games/32837/mojitodata");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("fczf.exe"), b"x").unwrap();
+        std::fs::create_dir_all(c.join("Other")).unwrap();
+        std::fs::write(c.join("Other/game.exe"), b"x").unwrap();
+        let found = dxmt_configs(&c);
+        let conf = game.join("dxmt.conf");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, conf);
+        let body = found[0].1;
+        assert!(write_dxmt_conf(&conf, body));
+        let txt = std::fs::read_to_string(&conf).unwrap();
+        assert!(txt.starts_with(DXMT_CONF_MARK) && txt.contains("[fczf.exe]"));
+        assert!(!write_dxmt_conf(&conf, body)); // đã đúng: không ghi lại
+        assert!(write_dxmt_conf(&conf, "[fczf.exe]\nd3d11.preferredMaxFrameRate = 30\n")); // của DBox, cũ: cập nhật
+        std::fs::write(&conf, "d3d11.preferredMaxFrameRate = 120\n").unwrap(); // người dùng tự viết
+        assert!(!write_dxmt_conf(&conf, body));
+        assert_eq!(std::fs::read_to_string(&conf).unwrap(), "d3d11.preferredMaxFrameRate = 120\n");
         let _ = std::fs::remove_dir_all(&c);
     }
 
