@@ -1,12 +1,12 @@
 /*
- * crashtest - tạo lỗi theo ý muốn để kiểm thử việc bắt log/phát hiện lỗi của DBox.
- *   crashtest.exe ok        : mở cửa sổ 2 giây rồi thoát mã 0
- *   crashtest.exe exit N    : mở cửa sổ 1 giây rồi thoát mã N
- *   crashtest.exe segv      : mở cửa sổ rồi truy cập địa chỉ NULL (crash)
- *   crashtest.exe unimpl    : gọi một hàm Windows mà Wine chưa có (Wine dừng chương trình)
- *   crashtest.exe hang      : mở cửa sổ rồi treo luồng giao diện (không xử lý thông điệp)
- *   crashtest.exe nowindow  : chạy mãi, không bao giờ mở cửa sổ
- * Biên dịch: tests/crash/build.sh
+ * crashtest - produce chosen failures to test DBox's log capture / failure detection.
+ *   crashtest.exe ok        : open a window for 2 seconds, then exit with code 0
+ *   crashtest.exe exit N    : open a window for 1 second, then exit with code N
+ *   crashtest.exe segv      : open a window, then access address NULL (crash)
+ *   crashtest.exe unimpl    : call a Windows function Wine lacks (Wine stops the program)
+ *   crashtest.exe hang      : open a window, then hang the UI thread (no message processing)
+ *   crashtest.exe nowindow  : run forever, never open a window
+ * Build: tests/crash/build.sh
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -33,7 +33,7 @@ static HWND show_window(const char *title)
     return h;
 }
 
-/* Xử lý thông điệp trong ms mili giây. */
+/* Process messages for ms milliseconds. */
 static void pump_for(DWORD ms)
 {
     DWORD end = GetTickCount() + ms;
@@ -56,15 +56,15 @@ int main(int argc, char **argv)
     if (!strcmp(mode, "exit")) return argc > 2 ? atoi(argv[2]) : 3;
     if (!strcmp(mode, "segv")) { volatile int *p = NULL; *p = 42; return 0; }
     if (!strcmp(mode, "unimpl")) {
-        /* BaseDumpAppcompatCache chỉ là "stub" trong kernel32 của Wine (dlls/kernel32/
-           kernel32.spec): gọi vào là Wine báo "unimplemented function" và dừng chương trình,
-           cùng loại lỗi đã gặp khi cài Firefox. */
+        /* BaseDumpAppcompatCache is only a "stub" in Wine's kernel32 (dlls/kernel32/
+           kernel32.spec): calling it makes Wine report "unimplemented function" and stop the program,
+           the same kind of failure seen when installing Firefox. */
         HMODULE m = GetModuleHandleA("kernel32.dll");
         FARPROC f = m ? GetProcAddress(m, "BaseDumpAppcompatCache") : NULL;
         if (!m) return 11;
         if (!f) return 12;
         ((void (WINAPI *)(void))f)();
-        return 13;           /* gọi được: hàm đã có thật */
+        return 13;           /* callable: the function really exists */
     }
     if (!strcmp(mode, "hang")) { for (;;) Sleep(1000); }
     return 0;

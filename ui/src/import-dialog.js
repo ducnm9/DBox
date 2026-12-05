@@ -1,6 +1,6 @@
-// Hộp thoại "Nhập vào DBox": xem kế hoạch (importplan.rs) trước khi chép/cài/chạy, đổi hành động
-// hoặc huỷ, theo dõi tiến độ, và giữ lỗi lại trong hộp thoại thay vì toast thoáng qua.
-// main.js chỉ cần: setupImportDialog({ refresh, ready }) và gọi startImport(paths) / pickAndImport().
+// "Nhập vào DBox" dialog: shows the plan (importplan.rs) before copy/install/run, lets the user change
+// the action or cancel, tracks progress, and keeps errors in the dialog instead of a fleeting toast.
+// main.js only needs: setupImportDialog({ refresh, ready }) and to call startImport(paths) / pickAndImport().
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "./import-dialog.css";
@@ -26,8 +26,8 @@ function el(tag, cls, text) {
   return e;
 }
 
-// Lớp phủ tạo sẵn khi module nạp, để main.js đưa vào danh sách `overlays` (đừng nâng cửa sổ Wine
-// lên che hộp thoại).
+// Overlay created when the module loads, so main.js can add it to the `overlays` list (do not raise Wine windows
+// over the dialog).
 const root = el("div", "modal hidden");
 root.id = "import";
 const dlg = el("div", "dialog imp-dialog");
@@ -47,7 +47,7 @@ function warnScript(paths) {
   return paths.some((p) => /\.(bat|cmd)$/i.test(p));
 }
 
-/** Mở hộp thoại cho các đường dẫn (kéo-thả hoặc "Mở file…"). */
+/** Opens the dialog for the given paths (drag-and-drop or "Mở file…"). */
 export async function startImport(paths) {
   if (!paths?.length) return;
   if (!hooks.ready()) return;
@@ -63,10 +63,10 @@ export async function startImport(paths) {
   root.classList.remove("hidden");
 }
 
-/** "Mở file…": chọn file bằng hộp thoại hệ thống rồi đi cùng luồng với kéo-thả. */
+/** "Mở file…": pick a file with the system dialog, then follow the same flow as drag-and-drop. */
 export async function pickAndImport() {
   let paths = [];
-  try { paths = await invoke("import_pick"); } catch { /* huỷ */ }
+  try { paths = await invoke("import_pick"); } catch { /* cancelled */ }
   if (paths.length) await startImport(paths);
 }
 
@@ -170,7 +170,7 @@ function render(results) {
 }
 
 async function openLaunch(l) {
-  // Zip/thư mục nhiều .exe: mở bằng File Manager của DBox nếu có, không thì winefile như cũ.
+  // Zip/folder with several .exe: open with DBox's File Manager if available, otherwise winefile as before.
   if (l.target === "winefile" && typeof window.openFileManager === "function") {
     return window.openFileManager(l.args[0]);
   }
@@ -192,13 +192,13 @@ async function execute() {
     return;
   }
   phase = "done";
-  await hooks.refresh(); // icon mới (app, thư mục) hiện ngay trên desktop
+  await hooks.refresh(); // new icons (app, folder) show up on the desktop right away
   for (const r of results) {
     if (r.state !== "ok" || !r.imported?.launch) continue;
     try { await openLaunch(r.imported.launch); }
     catch (e) { r.state = "error"; r.error = `Đã chép nhưng không mở được: ${e}`; }
   }
-  // Mọi mục xong và không có lỗi: đóng. Có lỗi/huỷ: giữ lại để người dùng đọc.
+  // Every item done with no errors: close. On errors/cancel: keep it open so the user can read them.
   const bad = results.some((r) => r.state === "error" || r.state === "cancelled") || plan.dropped > 0;
   if (!bad) { close(); return; }
   render(results);

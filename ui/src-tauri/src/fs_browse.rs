@@ -1,8 +1,8 @@
-// File Manager trong app: duyệt ổ C: ảo (drive_c) ngay trong giao diện DBox, không khởi động Wine.
+// In-app File Manager: browse the virtual C: drive (drive_c) inside the DBox UI, without starting Wine.
 //
-// AN TOÀN: mọi đường dẫn từ giao diện đều đi qua `resolve`: chỉ nhận dạng Windows "C:\...",
-// từ chối "..", rồi canonicalize (đi theo symlink) và bắt buộc kết quả nằm trong drive_c. Không
-// bao giờ chạm vào file Mac ngoài drive_c. Giai đoạn này chỉ đọc, không ghi gì.
+// SAFETY: every path from the UI goes through `resolve`: it accepts only Windows form "C:\...",
+// rejects "..", then canonicalizes (following symlinks) and requires the result to be inside drive_c.
+// It never touches Mac files outside drive_c. This stage is read-only; nothing is written.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -17,12 +17,12 @@ pub struct DirEntry {
     pub win_path: String,
     pub is_dir: bool,
     pub size: u64,
-    /// Ngày sửa (giây từ 1970); 0 nếu không đọc được.
+    /// Modified time (seconds since 1970); 0 if unreadable.
     pub mtime: i64,
     pub ext: String,
     /// exe | lnk | zip | img | dll | folder | file
     pub kind: String,
-    /// Thư mục/file hệ thống hoặc ẩn: giao diện làm mờ, ẩn sau công tắc.
+    /// System or hidden folder/file: the UI dims it and hides it behind a toggle.
     pub system: bool,
 }
 
@@ -33,12 +33,12 @@ pub struct FmInfo {
     pub free_gb: f64,
 }
 
-/// Thư mục gốc ổ C: ảo của bộ chạy hiện tại.
+/// Root directory of the current backend's virtual C: drive.
 fn drive_c() -> PathBuf {
     crate::prefix_dir().join("drive_c")
 }
 
-/// "C:\a\b" -> ["a","b"]. Từ chối ổ khác, "..", ký tự lạ.
+/// "C:\a\b" -> ["a","b"]. Rejects other drives, "..", and odd characters.
 fn win_parts(win: &str) -> Result<Vec<&str>, String> {
     let bad = || "Đường dẫn không hợp lệ hoặc nằm ngoài ổ C: ảo.".to_string();
     let rest = win.strip_prefix("C:").or_else(|| win.strip_prefix("c:")).ok_or_else(bad)?;
@@ -55,8 +55,8 @@ fn win_parts(win: &str) -> Result<Vec<&str>, String> {
     Ok(parts)
 }
 
-/// Đường dẫn Windows -> đường dẫn Unix THẬT trong `root` (drive_c), đã canonicalize và kiểm tra
-/// nằm trong `root`. Tên khớp không phân biệt hoa thường như Windows.
+/// Windows path -> REAL Unix path under `root` (drive_c), canonicalized and checked to be
+/// inside `root`. Names match case-insensitively, like Windows.
 pub fn resolve_in(root: &Path, win: &str) -> Result<PathBuf, String> {
     let bad = || "Đường dẫn không hợp lệ hoặc nằm ngoài ổ C: ảo.".to_string();
     let root_real = std::fs::canonicalize(root).map_err(|e| format!("Chưa có ổ C: ảo: {e}"))?;
@@ -112,7 +112,7 @@ fn is_system(name: &str, at_root: bool) -> bool {
         || (at_root && matches!(l.as_str(), "windows" | "programdata" | "program files" | "program files (x86)"))
 }
 
-/// Liệt kê một thư mục (đã resolve). `dir_win` là dạng Windows của chính nó, để ghép đường dẫn mục con.
+/// Lists one directory (already resolved). `dir_win` is its own Windows form, used to build child paths.
 fn list_in(root: &Path, dir: &Path, dir_win: &str) -> Result<Vec<DirEntry>, String> {
     let root_real = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
     let at_root = dir == root_real;
@@ -120,7 +120,7 @@ fn list_in(root: &Path, dir: &Path, dir_win: &str) -> Result<Vec<DirEntry>, Stri
     let mut out = vec![];
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        // Symlink trỏ ra ngoài drive_c: giấu hẳn, không cho thấy cả sự tồn tại của nó.
+        // Symlink pointing outside drive_c: hide it entirely, do not even reveal that it exists.
         let Ok(real) = std::fs::canonicalize(e.path()) else { continue };
         if !real.starts_with(&root_real) {
             continue;
@@ -149,12 +149,12 @@ fn list_in(root: &Path, dir: &Path, dir_win: &str) -> Result<Vec<DirEntry>, Stri
             name,
         });
     }
-    // Thư mục trước, rồi theo tên không phân biệt hoa thường.
+    // Folders first, then by name, case-insensitive.
     out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     Ok(out)
 }
 
-/// Chuẩn hoá để hiển thị: "C:" -> "C:\", bỏ "\" cuối.
+/// Normalizes for display: "C:" -> "C:\", strips the trailing "\".
 fn normalize(win: &str) -> Result<String, String> {
     let parts = win_parts(win)?;
     Ok(if parts.is_empty() { "C:\\".into() } else { format!("C:\\{}", parts.join("\\")) })
@@ -170,7 +170,7 @@ pub fn list_dir(win_path: Option<String>) -> Result<Vec<DirEntry>, String> {
     list_in(&drive_c(), &dir, &win)
 }
 
-/// Tên người dùng Windows (cho "Truy cập nhanh") và dung lượng ổ đĩa chứa ổ C: ảo.
+/// Windows user name (for "Quick access") and the free space of the disk holding the virtual C: drive.
 #[tauri::command(async)]
 pub fn fm_info() -> FmInfo {
     let dc = drive_c();
@@ -188,7 +188,7 @@ fn total_gb(p: &Path) -> f64 {
     }
     let out = Command::new("/bin/df").args(["-k"]).arg(d).output();
     let Ok(out) = out else { return 0.0 };
-    // Dòng thứ 2: Filesystem 1K-blocks Used Available ...
+    // Second line: Filesystem 1K-blocks Used Available ...
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .nth(1)
@@ -208,9 +208,9 @@ fn unique_dir(parent: &Path, stem: &str) -> PathBuf {
     p
 }
 
-/// Mở một mục. Thư mục: giao diện tự điều hướng (lệnh này từ chối). exe/lnk: đi đường open_app
-/// (có compat). zip: giải nén ra thư mục cùng tên bên cạnh, trả đường dẫn Windows của nó.
-/// Loại khác: `wine start`. Trả Some(win_path) khi giao diện nên chuyển tới đó.
+/// Opens an item. Folder: the UI navigates itself (this command refuses). exe/lnk: go through open_app
+/// (with compat). zip: extract into a same-named folder next to it, return its Windows path.
+/// Other types: `wine start`. Returns Some(win_path) when the UI should navigate there.
 #[tauri::command(async)]
 pub fn open_path(app: tauri::AppHandle, win_path: String) -> Result<Option<String>, String> {
     let p = resolve(&win_path)?;
@@ -245,7 +245,7 @@ pub fn open_path(app: tauri::AppHandle, win_path: String) -> Result<Option<Strin
             if !ok {
                 return Err(format!("Không giải nén được {stem}.zip"));
             }
-            // Giải nén có thể tạo symlink thoát ra ngoài: gỡ mọi symlink trỏ ra ngoài drive_c.
+            // Extraction may create symlinks that escape: remove every symlink pointing outside drive_c.
             prune_escaping_links(&dest, &root);
             let w = importer::to_windows(&prefix, &dest).ok_or("đích nằm ngoài ổ C:")?;
             Ok(Some(w))
@@ -274,7 +274,7 @@ fn prune_escaping_links(dir: &Path, root: &Path) {
     }
 }
 
-/// Đường lui: chỉ ra mục trong Finder. Thư mục thì mở thẳng thư mục.
+/// Fallback: reveal the item in Finder. For a folder, open the folder directly.
 #[tauri::command(async)]
 pub fn reveal_in_finder(win_path: String) -> Result<(), String> {
     let p = resolve(&win_path)?;
@@ -287,7 +287,7 @@ pub fn reveal_in_finder(win_path: String) -> Result<(), String> {
     c.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
-/// open_app với target "filemanager" (vd thả thư mục vào DBox): báo giao diện mở File Manager.
+/// open_app with target "filemanager" (e.g. a folder dropped onto DBox): tell the UI to open File Manager.
 pub fn open_in_manager(app: &tauri::AppHandle, win_path: Option<&str>) {
     let _ = app.emit("open-filemanager", win_path.map(|s| s.to_string()));
 }
@@ -296,7 +296,7 @@ pub fn open_in_manager(app: &tauri::AppHandle, win_path: Option<&str>) {
 mod tests {
     use super::*;
 
-    /// Thư mục tạm: <tmp>/dbox-fs-<tên>-<pid>/{drive_c/{a/b.txt,Users}, outside/secret.txt}
+    /// Temp dir: <tmp>/dbox-fs-<name>-<pid>/{drive_c/{a/b.txt,Users}, outside/secret.txt}
     fn sandbox(name: &str) -> (PathBuf, PathBuf, PathBuf) {
         let base = std::env::temp_dir().join(format!("dbox-fs-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -317,7 +317,7 @@ mod tests {
         assert_eq!(resolve_in(&c, "C:\\").unwrap(), real);
         assert_eq!(resolve_in(&c, "C:").unwrap(), real);
         assert_eq!(resolve_in(&c, "C:\\a\\b.txt").unwrap(), real.join("a/b.txt"));
-        // không phân biệt hoa thường như Windows
+        // case-insensitive like Windows
         assert_eq!(resolve_in(&c, "c:\\A\\B.TXT").unwrap(), real.join("a/b.txt"));
         let _ = std::fs::remove_dir_all(base);
     }
@@ -354,7 +354,7 @@ mod tests {
         assert!(resolve_in(&c, "C:\\escape\\secret.txt").is_err());
         assert!(resolve_in(&c, "C:\\a\\link.txt").is_err());
         assert!(resolve_in(&c, "C:\\z\\etc").is_err());
-        // symlink trỏ vào trong thì được
+        // a symlink pointing inside is allowed
         std::os::unix::fs::symlink(c.join("a"), c.join("inside")).unwrap();
         assert!(resolve_in(&c, "C:\\inside\\b.txt").is_ok());
         let _ = std::fs::remove_dir_all(base);

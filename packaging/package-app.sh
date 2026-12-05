@@ -63,7 +63,7 @@ cp "$ROOT"/scripts/*.sh "$RES/scripts/"
 cp "$ROOT/apps/catalog.tsv" "$RES/apps/"
 cp "$ROOT/THIRD_PARTY_NOTICES.md" "$RES/"
 tar -xJf "$RUNTIME_ARCHIVE" -C "$RES/runtime"
-# Bộ cài app (packaging/apps.lock): cài được ngay, không cần mạng.
+# App installers (packaging/apps.lock): install right away, no network needed.
 bash "$HERE/fetch-apps.sh" "$DIST/apps"
 mkdir -p "$RES/apps/installers"
 cp "$DIST"/apps/*.exe "$RES/apps/installers/"

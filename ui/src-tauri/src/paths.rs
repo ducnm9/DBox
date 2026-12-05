@@ -1,13 +1,13 @@
-// Nơi DBox tìm file của nó. Hai chế độ:
+// Where DBox finds its files. Two modes:
 //
-//   dev     : chạy từ repo (npm run tauri dev, cargo test, target/*/dbox). Mọi thứ nằm trong repo:
-//             scripts/, apps/, runtime/ (Wine, ổ C: ảo), log/.
-//   release : chạy từ DBox.app. Phần chỉ đọc nằm trong bundle (Contents/Resources: scripts/, apps/,
-//             runtime/wine-cx-*), phần ghi được nằm trong thư mục của người dùng:
-//               ~/Library/Application Support/DBox/runtime/   ổ C: ảo, lựa chọn bộ chạy
-//               ~/Library/Logs/DBox/                         log (dlog.rs, apprun.rs, script)
+//   dev     : run from the repo (npm run tauri dev, cargo test, target/*/dbox). Everything is in the repo:
+//             scripts/, apps/, runtime/ (Wine, virtual C: drive), log/.
+//   release : run from DBox.app. The read-only part lives in the bundle (Contents/Resources: scripts/, apps/,
+//             runtime/wine-cx-*), the writable part lives in the user's directory:
+//               ~/Library/Application Support/DBox/runtime/   virtual C: drive, backend choice
+//               ~/Library/Logs/DBox/                         logs (dlog.rs, apprun.rs, script)
 //
-// DBOX_ROOT=<repo> ép chế độ dev từ bất kỳ đâu.
+// DBOX_ROOT=<repo> forces dev mode from anywhere.
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -15,7 +15,7 @@ fn has_scripts(d: &Path) -> bool {
     d.join("scripts/config.sh").exists()
 }
 
-/// Thư mục repo khi chạy ở chế độ dev; None khi chạy từ DBox.app.
+/// Repo directory when running in dev mode; None when running from DBox.app.
 pub fn dev_root() -> Option<&'static Path> {
     static ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
     ROOT.get_or_init(|| {
@@ -25,7 +25,7 @@ pub fn dev_root() -> Option<&'static Path> {
                 return Some(pb);
             }
         }
-        // Chạy từ một bundle .app: luôn là release, kể cả khi thư mục hiện tại là repo.
+        // Running from a .app bundle: always release, even if the current directory is a repo.
         if bundle_resources().is_some() {
             return None;
         }
@@ -41,7 +41,8 @@ pub fn dev_root() -> Option<&'static Path> {
                 }
             }
         }
-        // Bản debug chạy ngoài repo (vd cargo test với thư mục tạm): repo là ../../ so với crate.
+        // Debug build running outside the repo (e.g. cargo test with a temp dir):
+        // the repo is ../../ from the crate.
         if cfg!(debug_assertions) {
             let m = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
             if let Some(r) = m.parent().and_then(Path::parent) {
@@ -55,7 +56,7 @@ pub fn dev_root() -> Option<&'static Path> {
     .as_deref()
 }
 
-/// Contents/Resources của bundle .app đang chạy (None nếu không chạy từ .app).
+/// Contents/Resources of the running .app bundle (None when not running from a .app).
 fn bundle_resources() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let macos = exe.parent()?;
@@ -73,7 +74,7 @@ fn home() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into()))
 }
 
-/// Phần chỉ đọc: scripts/, apps/catalog.tsv, (release) runtime/wine-cx-* đi kèm app.
+/// Read-only part: scripts/, apps/catalog.tsv, (release) the runtime/wine-cx-* shipped with the app.
 pub fn resources() -> PathBuf {
     if let Some(r) = dev_root() {
         return r.to_path_buf();
@@ -81,7 +82,7 @@ pub fn resources() -> PathBuf {
     bundle_resources().unwrap_or_else(|| data_dir())
 }
 
-/// Phần ghi được của người dùng. Dev: repo. Release: ~/Library/Application Support/DBox.
+/// Writable per-user part. Dev: the repo. Release: ~/Library/Application Support/DBox.
 pub fn data_dir() -> PathBuf {
     match dev_root() {
         Some(r) => r.to_path_buf(),
@@ -89,12 +90,12 @@ pub fn data_dir() -> PathBuf {
     }
 }
 
-/// runtime/: ổ C: ảo (prefix, prefix-cx), file "backend"; ở bản dev còn có Wine đã build.
+/// runtime/: virtual C: drive (prefix, prefix-cx), the "backend" file; in dev there is also the built Wine.
 pub fn runtime_dir() -> PathBuf {
     data_dir().join("runtime")
 }
 
-/// Log của các script (setup, tạo ổ C: ảo). Dev: repo/log. Release: ~/Library/Logs/DBox/scripts.
+/// Script logs (setup, virtual C: drive creation). Dev: repo/log. Release: ~/Library/Logs/DBox/scripts.
 pub fn script_log_dir() -> PathBuf {
     match dev_root() {
         Some(r) => r.join("log"),
@@ -102,7 +103,7 @@ pub fn script_log_dir() -> PathBuf {
     }
 }
 
-/// File tải về (DXMT, file cài app trong catalog). Dev: repo/dl. Release: Application Support.
+/// Downloaded files (DXMT, app installers in the catalog). Dev: repo/dl. Release: Application Support.
 pub fn downloads_dir() -> PathBuf {
     match dev_root() {
         Some(r) => r.join("dl"),
@@ -110,7 +111,7 @@ pub fn downloads_dir() -> PathBuf {
     }
 }
 
-/// Các thư mục có thể chứa bản Wine CrossOver đã build (runtime/wine-cx-<phiên bản>).
+/// Directories that may hold a built CrossOver Wine (runtime/wine-cx-<version>).
 pub fn wine_dirs() -> Vec<PathBuf> {
     let mut v = vec![runtime_dir()];
     let bundled = resources().join("runtime");
@@ -120,9 +121,9 @@ pub fn wine_dirs() -> Vec<PathBuf> {
     v
 }
 
-/// Đặt các đường dẫn cố định vào môi trường của DBox để mọi script (scripts/config.sh) và tiến
-/// trình con dùng cùng chỗ với DBox. Gọi một lần lúc khởi động, trước khi tạo luồng nào.
-/// Không ghi đè giá trị người dùng đã đặt.
+/// Puts the fixed paths into DBox's environment so every script (scripts/config.sh) and child
+/// process uses the same locations as DBox. Call once at startup, before creating any thread.
+/// Does not overwrite values the user has set.
 pub fn export_for_scripts(cx_wine: Option<&Path>) {
     let pairs: Vec<(&str, PathBuf)> = vec![
         ("RUNTIME_DIR", runtime_dir()),
@@ -150,7 +151,7 @@ mod tests {
 
     #[test]
     fn dev_mode_tu_repo() {
-        // cargo test chạy trong ui/src-tauri: phải nhận ra repo và tìm thấy script.
+        // cargo test runs in ui/src-tauri: it must recognize the repo and find the scripts.
         let r = dev_root().expect("chạy test từ repo");
         assert!(r.join("scripts/config.sh").exists());
         assert_eq!(resources(), r);

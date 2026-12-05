@@ -1,13 +1,13 @@
-// Bộ thử độ tương thích (chế độ dòng lệnh, không mở giao diện):
+// Compatibility test runner (command-line mode, no UI):
 //
 //   dbox --compat tests/compat/apps.tsv [--out ket-qua.jsonl]
 //
-// Mỗi dòng của file .tsv:  tên <TAB> lệnh hoặc đường dẫn .exe <TAB> tham số <TAB> số giây chạy
-// (đường dẫn tương đối tính từ thư mục gốc repo; dòng bắt đầu bằng # bị bỏ qua).
+// Each line of the .tsv file:  name <TAB> command or .exe path <TAB> arguments <TAB> seconds to run
+// (paths are relative to the repo root; lines starting with # are ignored).
 //
-// Mỗi app: mở bằng đúng cơ chế DBox dùng (apprun: log, tìm lỗi, theo dõi), chờ đến khi app
-// thoát hoặc đã có cửa sổ đủ số giây, đóng app, ghi một dòng JSON kết quả, rồi sang app sau.
-// Cuối cùng in bảng tóm tắt. Mã thoát của lệnh: số app không đạt.
+// Each app: launched through the same mechanism DBox uses (apprun: log, error detection, monitoring), waits until
+// the app exits or has had a window for the given seconds, closes the app, writes one JSON result line, then moves on.
+// Finally prints a summary table. The command's exit code is the number of failed apps.
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ use crate::apprun::{self, HasWindow, Notify, State};
 struct Result_ {
     name: String,
     target: String,
-    /// đạt | lỗi
+    /// pass | fail
     verdict: String,
     state: State,
     exit_code: Option<i32>,
@@ -42,8 +42,8 @@ struct Row {
     secs: u64,
 }
 
-/// File .exe nằm ngoài ổ C: ảo: chép vào C:\dbox-tests\ (Wine CrossOver crash khi chạy .exe nằm
-/// ngoài mọi ổ đĩa ảo, và DBox đã gỡ ổ Z: trỏ tới cả ổ cứng Mac). Trả đường dẫn để chạy.
+/// An .exe outside the virtual C: drive: copy it to C:\dbox-tests\ (Wine CrossOver crashes when running an .exe that is
+/// outside every virtual drive, and DBox removed the Z: drive that pointed at the whole Mac disk). Returns the path to run.
 fn stage_into_prefix(prefix: &Path, target: &str) -> String {
     let p = Path::new(target);
     if !p.is_absolute() || p.starts_with(prefix.join("drive_c")) || !target.to_ascii_lowercase().ends_with(".exe") {
@@ -64,7 +64,7 @@ fn parse(text: &str, root: &Path) -> Vec<Row> {
             let c: Vec<&str> = l.split('\t').collect();
             let name = c.first()?.trim().to_string();
             let mut target = c.get(1)?.trim().to_string();
-            // Đường dẫn tương đối tới file .exe: tính từ gốc repo.
+            // Relative path to the .exe file: resolved from the repo root.
             if target.contains('/') && !target.starts_with('/') {
                 target = root.join(&target).display().to_string();
             }
@@ -75,14 +75,14 @@ fn parse(text: &str, root: &Path) -> Vec<Row> {
         .collect()
 }
 
-/// Tên file .exe của một lệnh (giống cách apprun nhận cửa sổ).
+/// The .exe file name of a command (same way apprun matches windows).
 fn exe_of(target: &str) -> String {
     let f = Path::new(target).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     if f.to_ascii_lowercase().ends_with(".exe") { f } else { format!("{f}.exe") }
 }
 
-/// Đóng app: nhờ nó tự đóng (WM_CLOSE), chờ một chút, rồi tắt hẳn những gì còn lại
-/// (gồm cả tiến trình phụ hiển thị cửa sổ, vd conhost.exe của wineconsole).
+/// Close the app: ask it to close itself (WM_CLOSE), wait a moment, then kill whatever remains
+/// (including helper processes that show windows, e.g. conhost.exe of wineconsole).
 fn close(wine: &Path, prefix: &Path, exe: &str, pid: i32, before: &HashSet<i32>) {
     let names = apprun::window_exe_names(exe);
     let mut c = Command::new(wine);
@@ -125,7 +125,7 @@ pub fn run(list: &Path, out: Option<&Path>, root: &Path, wine: &Path, prefix: &P
         let before: HashSet<i32> = crate::dock::wine_procs().into_iter().map(|p| p.pid).collect();
         let before_w = before.clone();
         let names = apprun::window_exe_names(&exe);
-        // Có cửa sổ: cửa sổ đang hiện thuộc pid của app, hoặc của tiến trình MỚI cùng tên .exe.
+        // Has a window: a visible window belongs to the app's pid, or to a NEW process with the same .exe name.
         let has_window: HasWindow = Arc::new(move |pid, _| {
             let procs = crate::dock::wine_procs();
             crate::dock::visible_windows().iter().any(|(wp, _, _)| {
@@ -160,7 +160,7 @@ pub fn run(list: &Path, out: Option<&Path>, root: &Path, wine: &Path, prefix: &P
             std::thread::sleep(Duration::from_millis(500));
         }
         let r = apprun::get(id).unwrap_or(r);
-        // Đạt: có cửa sổ và không có lỗi nghiêm trọng (crash/thiếu DLL/hàm), hoặc thoát mã 0.
+        // Pass: has a window and no serious error (crash / missing DLL / function), or exited with code 0.
         let serious = r.findings.iter().any(|f| !matches!(f.kind.as_str(), "arch32" | "dx11" | "wine_diag"));
         let ok = (r.window_secs.is_some() || (r.state == State::Exited && r.exit_code == Some(0))) && !serious
             && !matches!(r.state, State::Crashed | State::Failed);
@@ -196,7 +196,7 @@ pub fn run(list: &Path, out: Option<&Path>, root: &Path, wine: &Path, prefix: &P
     bad as i32
 }
 
-/// Đọc tham số dòng lệnh: Some((file danh sách, file kết quả)) nếu có --compat.
+/// Read command-line arguments: Some((list file, result file)) if --compat is present.
 pub fn args() -> Option<(PathBuf, Option<PathBuf>)> {
     let a: Vec<String> = std::env::args().collect();
     let i = a.iter().position(|x| x == "--compat")?;

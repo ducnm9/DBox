@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Tải các bộ cài app trong packaging/apps.lock về một thư mục và kiểm sha256.
-# Dùng: packaging/fetch-apps.sh [thư_mục_đích]   (mặc định: dist/apps)
-# File đã có và đúng sha256 thì không tải lại. Sai sha256 là lỗi (không đóng gói file lạ).
+# Download the app installers listed in packaging/apps.lock into a directory and verify sha256.
+# Usage: packaging/fetch-apps.sh [target_dir]   (default: dist/apps)
+# Files that already exist with the right sha256 are not downloaded again. A wrong sha256 is an error (never package unknown files).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"

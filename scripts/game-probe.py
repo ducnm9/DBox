@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Đo nhanh một game đang chạy trong DBox: CPU, RAM, GPU, dấu hiệu treo, cấu hình DXMT.
+"""Quick probe of a game running in DBox: CPU, RAM, GPU, signs of a hang, DXMT configuration.
 
-Dùng:  python3 scripts/game-probe.py <exe> [--secs N] [--no-sample]
-Ví dụ: python3 scripts/game-probe.py fczf.exe
+Usage:   python3 scripts/game-probe.py <exe> [--secs N] [--no-sample]
+Example: python3 scripts/game-probe.py fczf.exe
 
-Chạy khi game đang chạy (hoặc đang đơ: chạy NGAY, trước khi tắt gì). Kết quả in ra màn hình;
-file `sample` (ngăn xếp mọi luồng) lưu ở ~/Library/Logs/DBox/apps/<exe>-probe-<giờ>.sample.txt.
-Chỉ đọc: không tắt, không sửa gì.
+Run it while the game is running (or frozen: run it RIGHT AWAY, before closing anything). Results print to the screen;
+the `sample` file (stacks of all threads) is saved at ~/Library/Logs/DBox/apps/<exe>-probe-<time>.sample.txt.
+Read-only: it does not kill or change anything.
 """
 import argparse
 import ctypes
@@ -27,7 +27,7 @@ def sh(*args, timeout=60):
 
 
 def wine_procs():
-    """{pid: [file chương trình đang mở (txt)]} của mọi tiến trình Wine."""
+    """{pid: [program files opened (txt)]} for every Wine process."""
     out = sh("lsof", "-c", "wine", "-a", "-d", "txt", "-Fpn")
     procs, pid = {}, None
     for line in out.splitlines():
@@ -61,11 +61,11 @@ def threads(pid):
 def uptime_ns():
     lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
     lib.clock_gettime_nsec_np.restype = ctypes.c_uint64
-    return lib.clock_gettime_nsec_np(8)  # CLOCK_UPTIME_RAW, cùng gốc với lastSubmittedTime
+    return lib.clock_gettime_nsec_np(8)  # CLOCK_UPTIME_RAW, same epoch as lastSubmittedTime
 
 
 def gpu_snapshot():
-    """(mức dùng GPU toàn máy %, {pid: (tổng thời gian GPU ns, lần gửi lệnh cuối ns)})."""
+    """(system-wide GPU usage %, {pid: (total GPU time ns, last command submission ns)})."""
     dev = sh("ioreg", "-r", "-c", "IOAccelerator", "-d", "1")
     m = re.search(r'"Device Utilization %"=(\d+)', dev)
     util = int(m.group(1)) if m else -1
@@ -84,7 +84,7 @@ def gpu_snapshot():
 
 
 def stuck_threads(sample_txt):
-    """Luồng nằm trọn thời gian lấy mẫu trong một hàm chờ GPU (dấu hiệu GPU kẹt)."""
+    """Threads that spend the whole sampling time in a GPU wait function (sign of a stuck GPU)."""
     hits = []
     blocks = re.split(r"\n    (?=\d+ Thread_)", sample_txt)
     for b in blocks:
@@ -127,7 +127,7 @@ def main():
     if len(games) > 1:
         print(f"CẢNH BÁO: {len(games)} bản {a.exe} cùng chạy (có bản mồ côi từ phiên trước?).")
 
-    # GPU: đo hai lần cách nhau --secs giây.
+    # GPU: measure twice, --secs seconds apart.
     u1, g1 = gpu_snapshot()
     time.sleep(a.secs)
     u2, g2 = gpu_snapshot()
@@ -162,7 +162,7 @@ def main():
             if hits and not verdict:
                 verdict.append("Có luồng chờ GPU suốt thời gian lấy mẫu: nghi GPU kẹt, đo lại sau 10 giây.")
 
-    # Cấu hình DXMT và cache shader.
+    # DXMT configuration and shader cache.
     if game_dir:
         conf = os.path.join(game_dir, "dxmt.conf")
         print(f"\nThư mục game: {game_dir}")
@@ -176,7 +176,7 @@ def main():
         files = sorted(f for f in os.listdir(cache) if f.startswith("shaders_") and f.endswith(".db"))
         print(f"cache shader DXMT: {', '.join(files) or 'trống'}  ({cache})")
 
-    # Tiến trình còn chạy trong thư mục game nhưng không phải game (anti-cheat, launcher sót lại).
+    # Processes still running in the game directory that are not the game (anti-cheat, leftover launcher).
     if game_dir:
         others = [p for p in procs if p not in games and cwd_of(p) == game_dir]
         for p in others:

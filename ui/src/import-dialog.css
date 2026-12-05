@@ -1,4 +1,4 @@
-/* Hộp thoại "Nhập vào DBox" (import-dialog.js). Dùng .modal/.dialog/.dbtn có sẵn. */
+/* "Nhập vào DBox" dialog (import-dialog.js). Reuses the existing .modal/.dialog/.dbtn. */
 .imp-dialog { width: min(560px, 94%); max-height: 86%; display: flex; flex-direction: column; text-align: left; }
 .imp-dialog .dlg-title { margin-top: 0; font-size: 15px; }
 .imp-list { overflow-y: auto; margin: 10px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; min-height: 0; }

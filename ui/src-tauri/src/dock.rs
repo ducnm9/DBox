@@ -1,15 +1,15 @@
-// "Gắn" cửa sổ app Wine vào cửa sổ DBox (macOS, qua Accessibility API).
+// "Dock" Wine app windows into the DBox window (macOS, via the Accessibility API).
 //
-// Driver macOS của Wine (winemac.drv) không có desktop ảo: mỗi app Windows luôn
-// là một cửa sổ Mac riêng. Module này làm cho chúng trông như chạy BÊN TRONG DBox:
-//  1. tìm cửa sổ của tiến trình Wine,
-//  2. dời cửa sổ mới vào vùng desktop của DBox (xếp bậc thang, co lại nếu cho phép),
-//  3. di chuyển theo khi DBox bị kéo, và kéo về lại nếu bị kéo ra ngoài khung,
-//  4. thu nhỏ/hiện lại cùng DBox,
-//  5. nâng lên trên DBox khi DBox được bấm,
-//  6. báo danh sách cửa sổ cho taskbar (sự kiện "wine-windows").
-// Cửa sổ toàn màn hình (game) được để yên: không dời, không co, không kéo về.
-// Cần quyền Accessibility cho DBox (cấp một lần).
+// Wine's macOS driver (winemac.drv) has no virtual desktop: every Windows app is always
+// its own separate Mac window. This module makes them look like they run INSIDE DBox:
+//  1. find the windows of Wine processes,
+//  2. move new windows into DBox's desktop area (cascaded, shrunk if allowed),
+//  3. move along when DBox is dragged, and pull windows back if dragged outside the frame,
+//  4. minimize/restore together with DBox,
+//  5. raise above DBox when DBox is clicked,
+//  6. report the window list to the taskbar ("wine-windows" event).
+// Fullscreen windows (games) are left alone: not moved, not shrunk, not pulled back.
+// Requires the Accessibility permission for DBox (granted once).
 use std::collections::{HashMap, HashSet};
 use std::ffi::{c_void, CString};
 use std::process::Command;
@@ -62,7 +62,7 @@ extern "C" {
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
-    /// Số hiệu các cửa sổ đang hiện, theo thứ tự từ trên xuống dưới.
+    /// IDs of the windows currently on screen, ordered from top to bottom.
     fn CGWindowListCreate(option: u32, relative_to: u32) -> CF;
     fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> CF;
     fn CGRectMakeWithDictionaryRepresentation(dict: CF, rect: *mut CGRect) -> bool;
@@ -82,8 +82,8 @@ struct CGRect {
     size: CGSize,
 }
 
-/// Cửa sổ thường (layer 0) đang hiện trên màn hình, đủ lớn: (pid chủ, rộng, cao).
-/// Dùng khi không có vòng lặp dock (vd chế độ dòng lệnh --compat). Không cần quyền Accessibility.
+/// Normal (layer 0) windows currently on screen and large enough: (owner pid, width, height).
+/// Used when there is no dock loop (e.g. the --compat command-line mode). Needs no Accessibility permission.
 pub fn visible_windows() -> Vec<(i32, f64, f64)> {
     let mut v = vec![];
     unsafe {
@@ -114,7 +114,7 @@ pub fn visible_windows() -> Vec<(i32, f64, f64)> {
 }
 const CG_ONSCREEN_ONLY: u32 = 1;
 
-/// Thứ tự z hiện tại: CGWindowID -> vị trí (0 = trên cùng).
+/// Current z-order: CGWindowID -> position (0 = topmost).
 fn z_order() -> HashMap<usize, usize> {
     let mut m = HashMap::new();
     unsafe {
@@ -123,7 +123,7 @@ fn z_order() -> HashMap<usize, usize> {
             return m;
         }
         for i in 0..CFArrayGetCount(arr) {
-            // Mảng chứa trực tiếp giá trị CGWindowID (không phải đối tượng CF).
+            // The array holds CGWindowID values directly (not CF objects).
             m.insert(CFArrayGetValueAtIndex(arr, i) as usize, i as usize);
         }
         CFRelease(arr);
@@ -142,8 +142,8 @@ extern "C" {
     fn AXUIElementSetAttributeValue(el: CF, attr: CF, v: CF) -> i32;
     fn AXUIElementIsAttributeSettable(el: CF, attr: CF, out: *mut bool) -> i32;
     fn AXUIElementPerformAction(el: CF, action: CF) -> i32;
-    // Hàm riêng (không công khai) nhưng ổn định nhiều năm; yabai, Hammerspoon,
-    // Rectangle đều dùng. Trả số hiệu cửa sổ của hệ thống (CGWindowID).
+    // Private (undocumented) function, but stable for years; yabai, Hammerspoon and
+    // Rectangle all use it. Returns the system window ID (CGWindowID).
     fn _AXUIElementGetWindow(el: CF, out: *mut u32) -> i32;
     fn AXValueCreate(t: u32, p: *const c_void) -> CF;
     fn AXValueGetValue(v: CF, t: u32, p: *mut c_void) -> bool;
@@ -152,14 +152,14 @@ extern "C" {
 const UTF8: u32 = 0x0800_0100;
 const AX_POINT: u32 = 1;
 const AX_SIZE: u32 = 2;
-/// Kích thước thật của vùng web (desktop) và taskbar, do UI báo lên (đơn vị điểm).
-/// Cần vì trên macOS Tauri báo inner_size bằng cả cửa sổ (gồm thanh tiêu đề).
-/// Lưu dạng bit f64 để đọc/ghi không cần khoá.
+/// Actual size of the web area (desktop) and the taskbar, reported by the UI (in points).
+/// Needed because on macOS Tauri reports inner_size as the whole window (including the title bar).
+/// Stored as f64 bits so reads/writes need no lock.
 static VIEW_H: AtomicU64 = AtomicU64::new(0);
 static TASKBAR_H: AtomicU64 = AtomicU64::new(0);
 
-/// UI đang mở một lớp phủ (Start menu, hộp thoại thoát, thiết lập): tạm ngừng nâng cửa sổ
-/// Windows lên trên DBox, nếu không chúng sẽ che mất lớp phủ.
+/// The UI has an overlay open (Start menu, quit dialog, settings): pause raising Windows
+/// windows above DBox, otherwise they would cover the overlay.
 static OVERLAY: AtomicBool = AtomicBool::new(false);
 
 pub fn set_overlay(open: bool) {
@@ -180,7 +180,7 @@ fn cfstr(s: &str) -> CF {
     unsafe { CFStringCreateWithCString(std::ptr::null(), c.as_ptr(), UTF8) }
 }
 
-/// Đã được cấp quyền Accessibility chưa. prompt=true: hiện hộp thoại hệ thống.
+/// Whether the Accessibility permission is granted. prompt=true: show the system dialog.
 pub fn trusted(prompt: bool) -> bool {
     unsafe {
         if !prompt {
@@ -258,8 +258,8 @@ unsafe fn set_pair<T>(el: CF, attr: CF, ty: u32, val: &T) {
     }
 }
 
-/// Tạo phần tử AX của một app với timeout ngắn: app Wine đang treo sẽ không làm mỗi lời gọi
-/// AX chờ ~6 giây (mặc định), vòng dock và taskbar không bị đứng theo.
+/// Create the AX element of an app with a short timeout: a hung Wine app will not make every
+/// AX call wait ~6 seconds (the default), so the dock loop and taskbar do not stall with it.
 unsafe fn ax_app(pid: i32) -> CF {
     let app = AXUIElementCreateApplication(pid);
     if !app.is_null() {
@@ -306,8 +306,8 @@ unsafe fn settable(el: CF, attr: CF) -> bool {
     AXUIElementIsAttributeSettable(el, attr, &mut b) == 0 && b
 }
 
-/// Mã định danh ổn định của một cửa sổ. Dùng CGWindowID: phần tử AX (và CFHash của nó)
-/// đổi mỗi lần Wine thu nhỏ/hiện lại cửa sổ, còn CGWindowID thì không.
+/// Stable identifier of a window. Uses CGWindowID: the AX element (and its CFHash)
+/// changes each time Wine minimizes/restores the window, while the CGWindowID does not.
 unsafe fn window_key(pid: i32, el: CF) -> (i32, usize) {
     let mut wid: u32 = 0;
     if _AXUIElementGetWindow(el, &mut wid) == 0 && wid != 0 {
@@ -317,7 +317,7 @@ unsafe fn window_key(pid: i32, el: CF) -> (i32, usize) {
     }
 }
 
-/// Cửa sổ AX (đã retain) của một ứng dụng. Người gọi phải CFRelease từng cái.
+/// AX windows (retained) of an application. The caller must CFRelease each one.
 unsafe fn windows_of(app: CF, a: &Attrs) -> Vec<CF> {
     let mut arr: CF = std::ptr::null();
     if AXUIElementCopyAttributeValue(app, a.windows, &mut arr) != 0 || arr.is_null() {
@@ -335,9 +335,9 @@ unsafe fn windows_of(app: CF, a: &Attrs) -> Vec<CF> {
     v
 }
 
-// ---- Tiến trình Wine ---------------------------------------------------------
+// ---- Wine processes ----------------------------------------------------------
 
-/// Tiến trình nền của Wine, không phải chương trình người dùng mở.
+/// Wine background processes, not programs opened by the user.
 const SYSTEM_EXES: &[&str] = &[
     "services.exe", "winedevice.exe", "plugplay.exe", "svchost.exe", "explorer.exe",
     "rpcss.exe", "conhost.exe", "start.exe", "wineboot.exe", "winemenubuilder.exe",
@@ -347,18 +347,18 @@ const SYSTEM_EXES: &[&str] = &[
 #[derive(Clone)]
 pub(crate) struct Proc {
     pub(crate) pid: i32,
-    /// Tên file Windows (vd "notepad.exe"); rỗng nếu chưa biết (lúc vừa khởi động).
+    /// Windows file name (e.g. "notepad.exe"); empty if not known yet (right after startup).
     pub(crate) exe: String,
 }
 
-/// Tiến trình đang chạy file chương trình của Wine (wine / wine-preloader), bỏ wineserver.
+/// Whether the process runs a Wine executable (wine / wine-preloader), excluding wineserver.
 fn is_wine_binary(pid: i32) -> bool {
     extern "C" {
-        // libproc (thuộc libSystem): đường dẫn file chương trình của tiến trình.
+        // libproc (part of libSystem): path of the process's executable file.
         fn proc_pidpath(pid: i32, buf: *mut u8, size: u32) -> i32;
     }
     let mut buf = [0u8; 4096];
-    // SAFETY: buf đủ PROC_PIDPATHINFO_MAXSIZE (4*MAXPATHLEN); proc_pidpath ghi tối đa buf.len().
+    // SAFETY: buf is large enough for PROC_PIDPATHINFO_MAXSIZE (4*MAXPATHLEN); proc_pidpath writes at most buf.len().
     let n = unsafe { proc_pidpath(pid, buf.as_mut_ptr(), buf.len() as u32) };
     if n <= 0 {
         return false;
@@ -367,14 +367,14 @@ fn is_wine_binary(pid: i32) -> bool {
     p.ends_with("/wine") || p.ends_with("/wine64") || p.ends_with("-preloader")
 }
 
-/// Ảnh chụp danh sách tiến trình dùng chung: vòng dock, taskbar, theo dõi mồ côi và hộp thoại
-/// thoát cùng hỏi, nên chỉ chạy `ps` một lần trong mỗi khoảng ngắn.
+/// Shared snapshot of the process list: the dock loop, taskbar, orphan monitor and quit dialog
+/// all query it, so `ps` runs only once per short interval.
 const PROCS_TTL: Duration = Duration::from_millis(400);
 static PROCS_CACHE: Mutex<Option<(std::time::Instant, Vec<Proc>)>> = Mutex::new(None);
 
-/// Các tiến trình Wine có thể có cửa sổ (bỏ wineserver).
+/// Wine processes that may have windows (excluding wineserver).
 pub(crate) fn wine_procs() -> Vec<Proc> {
-    // Giữ khoá suốt lúc quét: các luồng gọi đồng thời chờ kết quả thay vì chạy `ps` chồng nhau.
+    // Hold the lock during the scan: concurrent callers wait for the result instead of running overlapping `ps` calls.
     let mut g = PROCS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((t, v)) = g.as_ref() {
         if t.elapsed() < PROCS_TTL {
@@ -396,9 +396,9 @@ fn scan_wine_procs() -> Vec<Proc> {
             let l = l.trim();
             let (pid, comm) = l.split_once(char::is_whitespace)?;
             let c = comm.trim();
-            // Tiến trình Windows trong Wine hiện tên dạng "C:\windows\...\x.exe", hoặc đường dẫn
-            // Unix "/Users/.../game.exe" khi được chạy bằng đường dẫn Unix (cách DBox mở app
-            // đã cài và game). Cả hai đều kết thúc bằng ".exe".
+            // A Windows process in Wine shows up as "C:\windows\...\x.exe", or as a Unix path
+            // "/Users/.../game.exe" when launched by Unix path (how DBox opens installed apps
+            // and games). Both end with ".exe".
             let b = c.as_bytes();
             let win_path = b.len() > 3 && b[1] == b':' && b[2] == b'\\';
             let is_exe = c.len() > 4 && c[c.len() - 4..].eq_ignore_ascii_case(".exe");
@@ -407,9 +407,9 @@ fn scan_wine_procs() -> Vec<Proc> {
             } else if c.contains("wine-preloader") || c.ends_with("/wine") || c.ends_with("/wine64") {
                 String::new()
             } else if pid.parse::<i32>().map(is_wine_binary).unwrap_or(false) {
-                // Wine đặt tên tiến trình theo dòng lệnh Windows. Khi chương trình được mở với dòng
-                // lệnh không chứa tên exe (Garena mở fczf.exe của FC Online: "-garenaToken ..."),
-                // tên hiện ra không giống exe: nhận ra qua file chương trình thật (wine).
+                // Wine names the process after the Windows command line. When a program is opened with a
+                // command line that does not contain the exe name (Garena opens FC Online's fczf.exe: "-garenaToken ..."),
+                // the displayed name does not look like an exe: recognize it via the real executable (wine).
                 String::new()
             } else {
                 return None;
@@ -419,7 +419,7 @@ fn scan_wine_procs() -> Vec<Proc> {
         .collect()
 }
 
-/// Tên file (không trùng) của các chương trình Windows người dùng đang chạy.
+/// File names (deduplicated) of the Windows programs the user is running.
 pub fn user_exes() -> Vec<String> {
     let mut v: Vec<String> = vec![];
     for p in wine_procs() {
@@ -433,8 +433,8 @@ pub fn user_exes() -> Vec<String> {
     v
 }
 
-/// Tên các chương trình Windows người dùng đang chạy (cho hộp thoại thoát).
-/// Trùng tên được gộp, kèm số lượng: "notepad.exe (2)".
+/// Names of the Windows programs the user is running (for the quit dialog).
+/// Duplicate names are merged with a count: "notepad.exe (2)".
 pub fn user_programs() -> Vec<String> {
     let mut counts: Vec<(String, usize)> = vec![];
     for p in wine_procs() {
@@ -452,12 +452,12 @@ pub fn user_programs() -> Vec<String> {
         .collect()
 }
 
-// ---- Danh sách cửa sổ cho taskbar -------------------------------------------
+// ---- Window list for the taskbar --------------------------------------------
 
 #[derive(Serialize, Clone, PartialEq)]
 pub struct Task {
     pid: i32,
-    /// CGWindowID (hoặc băm phần tử AX nếu không lấy được): phân biệt cửa sổ cùng tiêu đề.
+    /// CGWindowID (or the AX element hash if unavailable): distinguishes windows with the same title.
     id: usize,
     title: String,
     exe: String,
@@ -479,7 +479,7 @@ pub fn tasks() -> Vec<Task> {
     TASKS.lock().map(|t| t.clone()).unwrap_or_default()
 }
 
-/// Đưa một cửa sổ Wine lên trước (bấm vào taskbar). Hiện lại nếu đang thu nhỏ.
+/// Bring a Wine window to the front (taskbar click). Restores it if minimized.
 pub fn focus(pid: i32, id: usize) {
     let a = Attrs::new();
     unsafe {
@@ -489,7 +489,7 @@ pub fn focus(pid: i32, id: usize) {
         }
         for el in windows_of(app, &a) {
             if window_key(pid, el).1 == id {
-                // Wine bỏ qua AXMinimized=false; AXRaise vừa hiện lại vừa đưa lên trước.
+                // Wine ignores AXMinimized=false; AXRaise both restores and brings it to the front.
                 AXUIElementPerformAction(el, a.raise);
                 set_bool(app, a.frontmost, true);
             }
@@ -499,11 +499,11 @@ pub fn focus(pid: i32, id: usize) {
     }
 }
 
-/// Chờ bao lâu (tick 100 ms) sau khi người dùng bấm vào DBox mới trả quyền kích hoạt
-/// cho app Windows: đủ cho một cú bấm đúp vào icon.
+/// How long to wait (in 100 ms ticks) after the user clicks DBox before handing activation
+/// back to the Windows app: enough for a double-click on an icon.
 const HANDOFF_TICKS: u32 = 5;
 
-/// Các cửa sổ đã nhận đang hiện, theo thứ tự z từ trên xuống: (vị trí z, pid).
+/// Adopted windows currently visible, in z-order from top to bottom: (z position, pid).
 unsafe fn adopted_stack(
     live_apps: &HashMap<i32, CF>,
     adopted: &HashSet<(i32, usize)>,
@@ -526,7 +526,7 @@ unsafe fn adopted_stack(
     v
 }
 
-/// AXRaise mọi cửa sổ đã nhận, dưới cùng trước, để giữ thứ tự giữa chúng.
+/// AXRaise every adopted window, bottom-most first, to keep their relative order.
 unsafe fn raise_stack(live_apps: &HashMap<i32, CF>, adopted: &HashSet<(i32, usize)>, a: &Attrs) {
     let z = z_order();
     let mut wins: Vec<(usize, CF)> = vec![];
@@ -548,9 +548,9 @@ unsafe fn raise_stack(live_apps: &HashMap<i32, CF>, adopted: &HashSet<(i32, usiz
     }
 }
 
-/// PID của app đang kích hoạt trên macOS.
+/// PID of the app currently active on macOS.
 fn frontmost_pid() -> Option<i32> {
-    // Hỏi qua Accessibility: phần tử toàn hệ thống -> AXFocusedApplication -> pid.
+    // Ask via Accessibility: system-wide element -> AXFocusedApplication -> pid.
     unsafe {
         let sys = AXUIElementCreateSystemWide();
         let attr = cfstr("AXFocusedApplication");
@@ -568,7 +568,7 @@ fn frontmost_pid() -> Option<i32> {
     }
 }
 
-/// CGWindowID cửa sổ chính của chính DBox.
+/// CGWindowID of DBox's own main window.
 fn own_window_id(a: &Attrs) -> Option<usize> {
     unsafe {
         let pid = std::process::id() as i32;
@@ -594,7 +594,7 @@ pub fn start(app: AppHandle) {
 }
 
 
-/// Vùng desktop của DBox trên màn hình (toạ độ điểm, gốc trên-trái), không gồm taskbar.
+/// DBox's desktop area on screen (point coordinates, top-left origin), excluding the taskbar.
 #[derive(Clone, Copy)]
 struct Area {
     x: f64,
@@ -603,7 +603,7 @@ struct Area {
     h: f64,
 }
 
-/// Phần tối thiểu của cửa sổ phải còn nằm trong khung khi bị kéo (để còn nắm lại được).
+/// Minimum part of a window that must stay inside the frame when dragged (so it can still be grabbed).
 const KEEP_W: f64 = 120.0;
 const KEEP_H: f64 = 40.0;
 
@@ -611,20 +611,20 @@ fn run(app: AppHandle) {
     let a = Attrs::new();
     let mut last_report = String::new();
     let mut adopted: HashSet<(i32, usize)> = HashSet::new();
-    // Cửa sổ do DBox thu nhỏ (để chỉ hiện lại đúng những cái đó).
+    // Windows minimized by DBox (so only those are restored).
     let mut hidden_by_us: HashSet<(i32, usize)> = HashSet::new();
-    // Vị trí/cỡ bình thường gần nhất của từng cửa sổ. Wine làm cửa sổ co lại và lệch sau
-    // mỗi lần thu nhỏ/hiện lại (dù do DBox, taskbar hay Dock), nên khi cửa sổ vừa hiện lại
-    // DBox đặt lại theo số này. Cỡ là None nếu cửa sổ không cho đổi cỡ (phải đo lúc còn
-    // bình thường: lúc đang thu nhỏ macOS luôn báo là không đổi được).
+    // Most recent normal position/size of each window. Wine shrinks and offsets windows after
+    // every minimize/restore (whether by DBox, the taskbar or the Dock), so when a window is
+    // restored DBox resets it to these values. Size is None if the window cannot be resized (it must
+    // be measured while normal: while minimized macOS always reports it as not resizable).
     let mut normal_geom: HashMap<(i32, usize), (CGPoint, Option<CGSize>)> = HashMap::new();
     let mut was_min: HashSet<(i32, usize)> = HashSet::new();
-    // Cửa sổ không viền đã nhận (vai trò AXUnknown là bình thường với chúng).
+    // Adopted borderless windows (the AXUnknown role is normal for them).
     let mut borderless: HashSet<(i32, usize)> = HashSet::new();
-    // Cửa sổ đã được nới khung DBox cho vừa (mỗi cửa sổ một lần).
+    // Windows for which the DBox frame was already enlarged to fit (once per window).
     let mut grown: HashSet<(i32, usize)> = HashSet::new();
     let mut last_origin: Option<(f64, f64)> = None;
-    // CGWindowID của cửa sổ DBox (lấy một lần).
+    // CGWindowID of the DBox window (fetched once).
     let mut own_wid: Option<usize> = None;
     let mut handoff_at: Option<u32> = None;
     let mut raise_at: Option<u32> = None;
@@ -632,9 +632,9 @@ fn run(app: AppHandle) {
     let mut procs: Vec<Proc> = vec![];
     let mut tick: u32 = 0;
     let mut last_tasks: Vec<Task> = vec![];
-    // Vị trí đã đặt cho cửa sổ mới + hạn (tick). Wine thường tự dời cửa sổ về chỗ cũ
-    // ngay sau khi hiện, nên trong thời gian này DBox đặt lại nếu bị dời.
-    // Kèm kích thước cần giữ (None: không đụng tới cỡ).
+    // Position assigned to a new window + deadline (tick). Wine often moves the window back to its
+    // old place right after it appears, so during this period DBox resets it if it was moved.
+    // Includes the size to keep (None: leave the size alone).
     let mut settling: HashMap<(i32, usize), (CGPoint, Option<CGSize>, u32)> = HashMap::new();
 
     loop {
@@ -651,7 +651,7 @@ fn run(app: AppHandle) {
         let scale = win.scale_factor().unwrap_or(1.0);
         let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) else { continue };
         let (frame_h, frame_w) = (size.height as f64 / scale, size.width as f64 / scale);
-        // Vùng web nằm ở đáy khung cửa sổ; phần trên là thanh tiêu đề macOS.
+        // The web area sits at the bottom of the window frame; the top part is the macOS title bar.
         let view_h = load(&VIEW_H, frame_h - 28.0).min(frame_h);
         let title_h = frame_h - view_h;
         let area = Area {
@@ -660,7 +660,7 @@ fn run(app: AppHandle) {
             w: frame_w,
             h: view_h - load(&TASKBAR_H, 44.0),
         };
-        // Kích thước màn hình chứa DBox: cửa sổ phủ kín nó là game toàn màn hình.
+        // Size of the screen containing DBox: a window covering it entirely is a fullscreen game.
         let screen = win
             .current_monitor()
             .ok()
@@ -696,7 +696,7 @@ fn run(app: AppHandle) {
                     let role = subrole(el, &a);
                     let sz = get_pair::<CGSize>(el, a.size, AX_SIZE);
                     let pt = get_pair::<CGPoint>(el, a.position, AX_POINT);
-                    // Log chi tiết từng cửa sổ: chỉ khi DBOX_LOG=debug (tốn công định dạng).
+                    // Detailed per-window log: only when DBOX_LOG=debug (formatting is costly).
                     if crate::dlog::enabled(crate::dlog::Level::Debug) {
                     let rep = format!(
                         "pid {} exe '{}' role '{}' size {:?} pos {:?} adopted {} area {:.0},{:.0} {:.0}x{:.0}",
@@ -706,11 +706,11 @@ fn run(app: AppHandle) {
                     if rep != last_report { crate::dlog::debug("dock", &rep); last_report = rep; }
                     }
 
-                    // Chỉ cửa sổ thường và hộp thoại; bỏ thanh hệ thống, tooltip, menu.
-                    // Cửa sổ Wine đang thu nhỏ báo vai trò AXUnknown nên nhận theo AXMinimized.
-                    // Cửa sổ không viền (Firefox, launcher game, nhiều game) cũng báo AXUnknown:
-                    // nhận nếu nó là cửa sổ chính (AXMain) và đủ lớn; menu/tooltip không bao giờ
-                    // thành cửa sổ chính. Đã nhận một lần thì nhớ (vd khi người dùng sang app khác).
+                    // Only normal windows and dialogs; skip system bars, tooltips and menus.
+                    // A minimized Wine window reports the AXUnknown role, so it is adopted by AXMinimized.
+                    // Borderless windows (Firefox, game launchers, many games) also report AXUnknown:
+                    // adopt one if it is the main window (AXMain) and large enough; menus/tooltips never
+                    // become the main window. Once adopted it is remembered (e.g. when the user switches to another app).
                     let win_min = bool_attr(el, a.minimized);
                     if role == "AXUnknown" && !win_min && !borderless.contains(&id) {
                         if let (Some(s0), Some(p0)) = (sz, pt) {
@@ -721,8 +721,8 @@ fn run(app: AppHandle) {
                     }
                     let known = role == "AXStandardWindow" || role == "AXDialog" || borderless.contains(&id);
                     if !known && !win_min {
-                        // Cửa sổ đã nhận đang ở giữa lúc thu nhỏ/hiện lại (Wine báo AXUnknown
-                        // một thoáng): vẫn giữ trong danh sách, chỉ không đụng tới.
+                        // An adopted window in the middle of minimize/restore (Wine briefly reports AXUnknown):
+                        // keep it in the list, just do not touch it.
                         if adopted.contains(&id) {
                             seen.insert(id);
                         }
@@ -746,18 +746,18 @@ fn run(app: AppHandle) {
                         minimized: win_min,
                     });
 
-                    // 1) DBox vừa thu nhỏ / hiện lại: làm theo.
+                    // 1) DBox was just minimized / restored: follow it.
                     if min_changed && adopted.contains(&id) {
                         if minimized && !win_min {
                             hidden_by_us.insert(id);
                             set_bool(el, a.minimized, true);
                         } else if !minimized && hidden_by_us.remove(&id) {
-                            // Wine bỏ qua AXMinimized=false; AXRaise mới hiện lại được.
+                            // Wine ignores AXMinimized=false; only AXRaise restores it.
                             set_bool(el, a.minimized, false);
                             AXUIElementPerformAction(el, a.raise);
                         }
                     }
-                    // 2) Cửa sổ vừa thoát thu nhỏ (bất kể ai làm): đặt lại vị trí/cỡ cũ.
+                    // 2) The window just left the minimized state (no matter who did it): restore its old position/size.
                     if win_min {
                         was_min.insert(id);
                     } else if was_min.remove(&id) {
@@ -772,9 +772,9 @@ fn run(app: AppHandle) {
                         }
                     }
                     if minimized || win_min || fullscreen {
-                        // Đang ẩn hoặc game toàn màn hình: không động vào vị trí.
+                        // Hidden or fullscreen game: leave the position alone.
                         if !adopted.contains(&id) && fullscreen {
-                            adopted.insert(id); // coi như đã nhận, khỏi dời khi thoát fullscreen
+                            adopted.insert(id); // treat as adopted so it is not moved when leaving fullscreen
                         }
                         CFRelease(el);
                         continue;
@@ -803,7 +803,7 @@ fn run(app: AppHandle) {
                     }
 
                     if adopted.contains(&id) {
-                        // 2) Theo DBox khi DBox bị kéo; 3) kéo về nếu bị kéo ra khỏi khung.
+                        // 2) Follow DBox when it is dragged; 3) pull back if dragged out of the frame.
                         let (mut x, mut y) = (pt.x, pt.y);
                         if moved {
                             x += delta.0;
@@ -814,15 +814,15 @@ fn run(app: AppHandle) {
                         if (cx - pt.x).abs() > 0.5 || (cy - pt.y).abs() > 0.5 {
                             set_pair(el, a.position, AX_POINT, &CGPoint { x: cx, y: cy });
                         }
-                        // Ghi nhớ vị trí/cỡ bình thường (đo khả năng đổi cỡ một lần).
+                        // Remember the normal position/size (measure resizability once).
                         let resizable = match normal_geom.get(&id) {
                             Some((_, s0)) => s0.is_some(),
                             None => settable(el, a.size),
                         };
                         normal_geom.insert(id, (CGPoint { x: cx, y: cy }, resizable.then_some(sz)));
-                        // Cửa sổ lớn hơn khung (game cỡ cố định theo độ phân giải): nới khung DBox cho
-                        // vừa, nếu màn hình còn chỗ. Đo ở đây (cỡ thật đã ổn định), không đo ngay sau
-                        // lúc xin co: Accessibility trả về cỡ vừa xin chứ chưa phải cỡ thật.
+                        // Window larger than the frame (fixed-size game tied to its resolution): enlarge the DBox
+                        // frame to fit, if the screen has room. Measured here (the real size has settled), not right after
+                        // requesting a shrink: Accessibility returns the requested size, not the real one.
                         let (grow_w, grow_h) = ((sz.w - area.w).max(0.0), (sz.h - area.h).max(0.0));
                         if (grow_w > 1.0 || grow_h > 1.0) && !settling.contains_key(&id) && grown.insert(id) {
                             let (nw, nh) = (frame_w + grow_w, frame_h + grow_h);
@@ -835,15 +835,15 @@ fn run(app: AppHandle) {
                             }
                         }
                     } else if sz.w >= 80.0 && sz.h >= 50.0 {
-                        // Cửa sổ mới: xếp bậc thang theo số cửa sổ đang mở. Không vừa ở vị trí
-                        // bậc thang thì đặt sát góc trên-trái của khung.
+                        // New window: cascade by the number of open windows. If it does not fit at the
+                        // cascade position, place it at the top-left corner of the frame.
                         let n = (adopted.len() % 8) as f64;
                         let (mut dx, mut dy) = (40.0 + 30.0 * n, 30.0 + 30.0 * n);
                         let mut margin = 10.0;
                         if sz.w > area.w - dx - margin || sz.h > area.h - dy - margin {
                             (dx, dy, margin) = (0.0, 0.0, 0.0);
                         }
-                        // Chỉ co cửa sổ cho phép đổi cỡ; game cỡ cố định giữ nguyên.
+                        // Only shrink windows that allow resizing; fixed-size games stay as they are.
                         let resizable = settable(el, a.size);
                         if resizable {
                             let nw = sz.w.min(area.w - dx - margin).max(80.0);
@@ -852,12 +852,12 @@ fn run(app: AppHandle) {
                                 set_pair(el, a.size, AX_SIZE, &CGSize { w: nw, h: nh });
                             }
                         }
-                        // Cỡ thật sau khi co (game thường từ chối co: cỡ cố định theo độ phân giải).
+                        // Real size after shrinking (games usually refuse to shrink: fixed size tied to resolution).
                         let real = get_pair::<CGSize>(el, a.size, AX_SIZE).unwrap_or(sz);
                         let target = if resizable && real.w <= area.w && real.h <= area.h {
                             CGPoint { x: area.x + dx, y: area.y + dy }
                         } else {
-                            // Cỡ cố định (nhiều game): căn giữa khung.
+                            // Fixed size (many games): center in the frame.
                             CGPoint {
                                 x: area.x + ((area.w - real.w) / 2.0).max(0.0),
                                 y: area.y + ((area.h - real.h) / 2.0).max(0.0),
@@ -866,7 +866,7 @@ fn run(app: AppHandle) {
                         set_pair(el, a.position, AX_POINT, &target);
                         settling.insert(id, (target, None, tick.wrapping_add(30)));
                         adopted.insert(id);
-                        // Cửa sổ vừa mở: đưa lên trên và cho nó nhận bàn phím.
+                        // Newly opened window: raise it and give it keyboard focus.
                         AXUIElementPerformAction(el, a.raise);
                         set_bool(app_el, a.frontmost, true);
                     }
@@ -887,13 +887,13 @@ fn run(app: AppHandle) {
             grown.retain(|id| seen.contains(id));
             settling.retain(|id, _| seen.contains(id));
 
-            // Desktop DBox luôn nằm dưới các cửa sổ Windows (như desktop thật).
-            // macOS không cho cửa sổ của app không kích hoạt nằm trên app đang kích hoạt,
-            // nên khi người dùng bấm vào DBox (DBox kích hoạt và che các cửa sổ Windows):
-            //   sau HANDOFF_TICKS: kích hoạt lại app Windows trên cùng (chờ để cú bấm đúp
-            //   vào icon kịp xong), rồi 2 tick sau AXRaise các cửa sổ còn lại, dưới cùng trước.
-            //   Khi app Windows đang kích hoạt (vd vừa bấm nút taskbar) mà còn cửa sổ Windows
-            //   khác bị DBox che: AXRaise chúng là đủ (app Windows đang kích hoạt nên được).
+            // The DBox desktop always stays below the Windows windows (like a real desktop).
+            // macOS does not let windows of an inactive app sit above the active app,
+            // so when the user clicks DBox (DBox becomes active and covers the Windows windows):
+            //   after HANDOFF_TICKS: reactivate the topmost Windows app (waiting so a double-click
+            //   on an icon can finish), then 2 ticks later AXRaise the remaining windows, bottom-most first.
+            //   When a Windows app is active (e.g. a taskbar button was just clicked) and other Windows
+            //   windows are still covered by DBox: AXRaise on them is enough (the Windows app is active, so it works).
             let focused = win.is_focused().unwrap_or(false);
             if minimized || adopted.is_empty() || OVERLAY.load(Ordering::Relaxed) {
                 handoff_at = None;

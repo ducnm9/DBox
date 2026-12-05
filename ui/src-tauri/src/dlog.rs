@@ -1,9 +1,9 @@
-// Log của chính DBox: ~/Library/Logs/DBox/dbox.log, có mức độ, tự xoay vòng.
+// DBox's own log: ~/Library/Logs/DBox/dbox.log, with levels and automatic rotation.
 //
 //   dlog::info("apprun", "...");  dlog::warn(..);  dlog::error(..);  dlog::debug(..)
 //
-// Mức mặc định: info. Bật debug (vd log chi tiết của dock.rs): DBOX_LOG=debug.
-// Xoay vòng: quá MAX_BYTES thì dbox.log -> dbox.1.log -> dbox.2.log (giữ KEEP bản cũ).
+// Default level: info. Enable debug (e.g. detailed dock.rs logging): DBOX_LOG=debug.
+// Rotation: when MAX_BYTES is exceeded, dbox.log -> dbox.1.log -> dbox.2.log (keeping KEEP old copies).
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -57,7 +57,7 @@ pub fn enabled(level: Level) -> bool {
     level >= min_level()
 }
 
-// Thời gian địa phương qua localtime_r của libc (có sẵn trong libSystem, không cần crate).
+// Local time via libc localtime_r (available in libSystem, no crate needed).
 #[repr(C)]
 struct Tm {
     sec: i32,
@@ -76,7 +76,7 @@ extern "C" {
     fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
 }
 
-/// Giờ địa phương dạng gọn YYYYMMDD-HHMMSS (dùng đặt tên file, không cần chạy `date`).
+/// Local time in compact form YYYYMMDD-HHMMSS (used for file names, no need to run `date`).
 pub fn stamp_compact() -> String {
     let (tm, _) = local_now();
     format!("{:04}{:02}{:02}-{:02}{:02}{:02}", tm.year + 1900, tm.mon + 1, tm.mday, tm.hour, tm.min, tm.sec)

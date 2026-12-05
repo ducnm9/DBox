@@ -43,7 +43,7 @@ jobs:
         with:
           workspaces: ui/src-tauri
 
-      # Test doc_file_exe đọc các file .exe do mingw-w64 biên dịch (giống ci.yml).
+      # Test doc_file_exe reads the .exe files compiled by mingw-w64 (same as ci.yml).
       - name: Build test programs (mingw-w64)
         run: |
           brew install mingw-w64
@@ -95,7 +95,7 @@ jobs:
         run: |
           notes="$(awk -v v="$VERSION" '$0 ~ "^## \\[?"v"\\]?" {f=1; next} /^## / && f {exit} f' CHANGELOG.md)"
           files=("dist/DBox-$VERSION-macos-arm64.dmg" "dist/DBox-$VERSION-macos-arm64.dmg.sha256" THIRD_PARTY_NOTICES.md)
-          # Release có thể đã được tạo sẵn trên web: khi đó chỉ đính kèm file và cập nhật mô tả.
+          # The release may already have been created on the web: in that case only attach the files and update the description.
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
             gh release edit "$GITHUB_REF_NAME" --title "DBox $VERSION" --notes "$notes"

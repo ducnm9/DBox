@@ -1,16 +1,16 @@
 /* ==== DBox design tokens ====
- * Mọi màu, bo góc, đổ bóng, khoảng cách nằm ở :root bên dưới; quy tắc bên dưới chỉ dùng var(--...).
- *  - Màu nền/chữ: --bg-*, --ink (chữ đậm trên nền sáng), --white, --muted, --text-*
- *  - Viền/đường kẻ: --border*, --line*
- *  - Nhấn/trạng thái: --primary(-strong), --danger(-strong), --ok, --warn, --err, --idle
- *  - Bo góc: --r-xs(3) --r-sm(4) --r-sm2(5) --r-md(6) --r-md2(7) --r-lg(8) --r-xl(10) --r-2xl(14)
- *  - Đổ bóng: --shadow-*; blur: --blur-bar
- *  - Khoảng cách: --sp-1..6 (4/6/8/10/12/14px), dùng cho CSS mới; cỡ: --taskbar-h, --icon-cell
- * Giao diện tối: khai báo lại các biến trong khối [data-theme="dark"] (hiện để trống, chưa có nút bật);
- * css của các nhóm khác nên dùng var(--...) thay vì viết cứng màu.
+ * All colors, radii, shadows and spacing live in :root below; the rules below only use var(--...).
+ *  - Background/text colors: --bg-*, --ink (strong text on a light background), --white, --muted, --text-*
+ *  - Borders/lines: --border*, --line*
+ *  - Accent/state: --primary(-strong), --danger(-strong), --ok, --warn, --err, --idle
+ *  - Radii: --r-xs(3) --r-sm(4) --r-sm2(5) --r-md(6) --r-md2(7) --r-lg(8) --r-xl(10) --r-2xl(14)
+ *  - Shadows: --shadow-*; blur: --blur-bar
+ *  - Spacing: --sp-1..6 (4/6/8/10/12/14px), for new CSS; sizes: --taskbar-h, --icon-cell
+ * Dark theme: redeclare the variables in a [data-theme="dark"] block (currently empty, no toggle yet);
+ * CSS from other groups should use var(--...) instead of hard-coded colors.
  */
 :root {
-  /* màu nền / chữ */
+  /* background / text colors */
   --white: #fff; --ink: #1a2740; --muted: #64748b;
   --bg-desktop: #0a0a2a; --bg-window: #f3f6fb; --bg-log: #0f172a; --text-log: #cbd5e1;
   --bg-taskbar: rgba(228, 238, 252, .93); --bg-menu: rgba(240,246,255,.98);
@@ -21,31 +21,31 @@
   --bg-hover: rgba(37,99,235,.14); --bg-btn-soft: rgba(37,99,235,.1); --bg-btn-soft-hover: rgba(37,99,235,.2);
   --bg-btn-hover: #eef3fc; --bg-foot: rgba(0,0,0,.03); --bg-code: #e2e8f0; --bg-progress: #dbe4f3;
   --bg-notice: #fde8e8; --grad-title: linear-gradient(#e3ebf8,#d3def2);
-  /* viền / đường kẻ */
+  /* borders / lines */
   --border: #c3cfe4; --border-notice: #f5b5b5; --border-icon-hover: rgba(255,255,255,.18);
   --border-icon-sel: rgba(190,215,255,.7); --border-dropzone: rgba(255,255,255,.75);
   --line: rgba(0,0,0,.1); --line-soft: rgba(0,0,0,.08); --border-bar: rgba(255,255,255,.7);
   --text-notice: #7f1d1d;
-  /* màu nhấn / trạng thái */
+  /* accent / state colors */
   --primary: #2563eb; --primary-strong: #1d4ed8; --danger: #dc2626; --danger-strong: #b91c1c;
   --ok: #22c55e; --warn: #f59e0b; --err: #ef4444; --idle: #aaa;
   --ok-strong: #16a34a; --warn-strong: #d97706;
-  /* bo góc */
+  /* corner radii */
   --r-xs: 3px; --r-sm: 4px; --r-sm2: 5px; --r-md: 6px; --r-md2: 7px; --r-lg: 8px; --r-xl: 10px; --r-2xl: 14px;
-  /* đổ bóng / blur */
+  /* shadows / blur */
   --shadow-menu: 0 10px 40px rgba(0,0,0,.4); --shadow-window: 0 12px 48px rgba(0,0,0,.5);
   --shadow-ctx: 0 8px 30px rgba(0,0,0,.35); --shadow-dialog: 0 18px 50px rgba(0,0,0,.45);
   --shadow-icon: 0 2px 3px rgba(0,0,0,.35); --shadow-text: 0 1px 2px rgba(0,0,0,.8);
   --shadow-text-lg: 0 2px 6px rgba(0,0,0,.4); --blur-bar: 14px;
   /* icon */
   --icon-folder: #c99a1a; --icon-folder-fill: #f5c542; --icon-computer: #bcd4ff; --icon-bin: #dfe6f0;
-  /* khoảng cách */
+  /* spacing */
   --sp-1: 4px; --sp-2: 6px; --sp-3: 8px; --sp-4: 10px; --sp-5: 12px; --sp-6: 14px;
-  /* kích thước */
+  /* sizes */
   --taskbar-h: 44px; --icon-cell: 92px;
 }
 
-/* Chỗ chờ cho giao diện tối: chỉ cần ghi đè biến, ví dụ --bg-window, --ink. Chưa có công tắc. */
+/* Placeholder for a dark theme: just override the variables, e.g. --bg-window, --ink. No toggle yet. */
 :root[data-theme="dark"] {
 }
 
@@ -75,7 +75,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webk
 .icon.dim .ico { opacity: .55; }
 .icon.dim .name::after { content: " ⬇"; }
 
-/* Thanh taskbar */
+/* Taskbar */
 .taskbar {
   position: absolute; left: 0; right: 0; bottom: 0; height: var(--taskbar-h);
   background: var(--bg-taskbar); backdrop-filter: blur(var(--blur-bar));
@@ -110,7 +110,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webk
 .sm-backend span { flex: 1; }
 .sm-btn--small { flex: 0 0 auto; padding: var(--sp-1) var(--sp-3); font-size: 11px; }
 
-/* Cửa sổ thiết lập */
+/* Setup window */
 .win { position: absolute; left: 50%; top: 40%; transform: translate(-50%,-50%); width: 480px;
   background: var(--bg-window); color: var(--ink); border-radius: var(--r-xl); overflow: hidden;
   box-shadow: var(--shadow-window); }
@@ -127,20 +127,20 @@ html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webk
   background: var(--bg-toast); padding: var(--sp-3) 16px; border-radius: var(--r-lg); font-size: 13px; }
 .hidden { display: none !important; }
 
-/* Nút trên taskbar cho từng cửa sổ Windows */
+/* Taskbar button for each Windows window */
 .task { cursor: default; max-width: 200px; }
 .task span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task:hover { background: var(--bg-task-hover); }
 .task.min { opacity: .6; border-bottom-color: transparent; }
 
-/* Thanh "đang chờ chương trình đóng" trên taskbar: luôn thấy được vì cửa sổ Windows
-   được đặt phía trên taskbar. Khi hiện thì thay chỗ các nút cửa sổ. */
+/* "Waiting for the program to close" bar on the taskbar: always visible because Windows windows
+   are placed above the taskbar. When shown, it replaces the window buttons. */
 .quitbar { flex: 1; display: flex; align-items: center; justify-content: center; gap: var(--sp-3); font-size: 12px; }
 .quitbar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qbtn { height: 28px; padding: 0 var(--sp-5); border-radius: var(--r-md); border: 1px solid var(--border); background: var(--white); cursor: pointer; font-size: 12px; }
 .qbtn--danger { background: var(--danger); color: var(--white); border-color: var(--danger-strong); }
 
-/* Thông báo lỗi của app trên taskbar (luôn thấy được). */
+/* App error notice on the taskbar (always visible). */
 .notice { display: flex; align-items: center; gap: var(--sp-2); max-width: 46%; height: 32px; padding: 0 var(--sp-2) 0 var(--sp-4);
   border-radius: var(--r-lg); background: var(--bg-notice); border: 1px solid var(--border-notice); color: var(--text-notice); font-size: 12px; }
 .notice span#notice-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -150,7 +150,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webk
 .nbtn--x { padding: 0 var(--sp-2); }
 .notice-actions { display: flex; gap: var(--sp-1); }
 
-/* Lớp phủ khi kéo file vào DBox */
+/* Overlay shown when dragging a file onto DBox */
 .dropzone { position: absolute; inset: 0; z-index: 70; display: grid; place-items: center;
   background: var(--bg-dropzone); border: 3px dashed var(--border-dropzone); border-radius: var(--r-md); pointer-events: none; }
 .dz-box { text-align: center; color: var(--white); text-shadow: var(--shadow-text-lg); }
@@ -158,7 +158,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webk
 .dz-title { font-size: 22px; font-weight: 700; margin-top: 6px; }
 .dz-text { font-size: 13px; opacity: .9; margin-top: 6px; }
 
-/* Menu chuột phải trên icon */
+/* Right-click menu on an icon */
 .ctxmenu { position: absolute; z-index: 60; min-width: 230px; padding: 5px; border-radius: var(--r-lg);
   background: var(--bg-menu); color: var(--ink); box-shadow: var(--shadow-ctx); font-size: 13px; }
 .ctx-item { padding: var(--sp-2) var(--sp-4); border-radius: var(--r-sm2); cursor: default; }
@@ -166,7 +166,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webk
 .ctx-sep { height: 1px; margin: 4px 6px; background: var(--line); }
 .ctx-head { padding: var(--sp-1) var(--sp-4) 2px; font-size: 11px; opacity: .6; }
 
-/* Hộp thoại thoát (kiểu hộp thoại macOS) */
+/* Quit dialog (macOS-style dialog) */
 .modal { position: absolute; inset: 0; background: var(--bg-scrim); display: grid; place-items: center; z-index: 50; }
 .dialog { width: 300px; padding: 20px 18px 16px; border-radius: var(--r-2xl); color: var(--ink);
   background: var(--bg-dialog); box-shadow: var(--shadow-dialog); text-align: center; }
@@ -179,7 +179,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webk
 .dbtn--danger { background: var(--danger); color: var(--white); border-color: var(--danger-strong); }
 .dbtn:disabled { opacity: .6; cursor: wait; }
 
-/* Thiết lập lần đầu: danh sách kiểm tra */
+/* First-run setup: checklist */
 .checks { list-style: none; margin: 10px 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
 .chk { display: grid; grid-template-columns: 20px 1fr; gap: var(--sp-3); align-items: start; }
 .chk-ico { font-weight: 700; text-align: center; }
@@ -199,14 +199,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webk
 .optional-list label { display: flex; gap: var(--sp-2); align-items: center; cursor: pointer; }
 .row { display: flex; gap: var(--sp-3); }
 
-/* Icon SVG (icons.js): dùng currentColor, màu đặt theo loại */
+/* SVG icons (icons.js): use currentColor, color set by type */
 svg.i { display: block; }
 .icon .ico svg.i { width: 46px; height: 46px; stroke-width: 1.3; color: var(--white); }
 .icon .ico svg.i-folder { color: var(--icon-folder); fill: var(--icon-folder-fill); }
 .icon .ico svg.i-computer { color: var(--icon-computer); }
 .icon .ico svg.i-bin { color: var(--icon-bin); }
 .sm-item .e svg.i { width: 22px; height: 22px; margin: 0 auto; color: var(--primary); }
-/* Shortcut hỏng (đích không còn) và nhóm Start menu */
+/* Broken shortcut (target no longer exists) and the Start menu group */
 .icon.broken .ico { opacity: .4; filter: grayscale(1); }
 .icon.broken .name::after { content: " ⚠"; }
 .sm-item.broken { opacity: .5; }

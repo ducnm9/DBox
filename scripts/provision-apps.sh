@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Cho app vào DBox:
-#   provision-apps.sh builtins      -> tạo shortcut app built-in của Wine (không cần mạng)
-#   provision-apps.sh firefox       -> tải + cài 1 app theo key trong apps/catalog.tsv
-#   provision-apps.sh all           -> builtins + tất cả app trong catalog
-#   provision-apps.sh               -> mặc định = builtins + firefox
+# Add apps to DBox:
+#   provision-apps.sh builtins      -> create shortcuts for Wine built-in apps (no network needed)
+#   provision-apps.sh firefox       -> download + install one app by key from apps/catalog.tsv
+#   provision-apps.sh all           -> builtins + every app in the catalog
+#   provision-apps.sh               -> default = builtins + firefox
 . "$(dirname "$0")/config.sh"
 
 WINE="$(resolve_wine)"
@@ -11,15 +11,15 @@ WINE="$(resolve_wine)"
 [[ -f "$WINEPREFIX/system.reg" ]] || die "Chưa có prefix. Chạy create-prefix.sh trước."
 
 CATALOG="$ROOT_DIR/apps/catalog.tsv"
-BUNDLED="$ROOT_DIR/apps/installers"   # bộ cài đi kèm DBox.app (packaging/apps.lock)
+BUNDLED="$ROOT_DIR/apps/installers"   # installers bundled with DBox.app (packaging/apps.lock)
 DESKTOP="$WINEPREFIX/drive_c/users/$USER/Desktop"
 mkdir -p "$DESKTOP"
 
-# --- App built-in của Wine ---------------------------------------------------
-# Icon built-in do DBox tự vẽ từ hằng BUILTINS (ui/src-tauri/src/main.rs), không cần file trên
-# Desktop. Trước đây script tạo file .bat ở đây; giờ chỉ dọn lại các .bat cũ do chính script này
-# tạo (đúng tên + đúng nội dung), không đụng file khác của người dùng.
-remove_legacy_builtin() { # tên_hiển_thị  lệnh_windows
+# --- Wine built-in apps ---------------------------------------------------
+# Built-in icons are drawn by DBox itself from the BUILTINS constant (ui/src-tauri/src/main.rs); no file is needed on
+# the Desktop. This script used to create .bat files here; now it only removes old .bat files that it created itself
+# (same name + same content) and leaves the user's other files alone.
+remove_legacy_builtin() { # display_name  windows_command
   local f="$DESKTOP/$1.bat"
   [[ -f "$f" ]] || return 0
   if [[ "$(cat "$f")" == "$(printf '@echo off\r\nstart "" %s\r' "$2")" ]]; then
@@ -39,7 +39,7 @@ provision_builtins() {
   remove_legacy_builtin "Registry"       "regedit"
 }
 
-# --- Tải + cài app từ catalog ------------------------------------------------
+# --- Download + install apps from the catalog ------------------------------
 install_from_catalog() { # key
   local want="$1" key name url args note line
   [[ -f "$CATALOG" ]] || die "Không thấy catalog: $CATALOG"
@@ -68,8 +68,8 @@ install_from_catalog() { # key
       mkdir -p "$WINEPREFIX/drive_c/$key"
       /usr/bin/unzip -oq "$out" -d "$WINEPREFIX/drive_c/$key" || warn "Giải nén lỗi."
     else
-      # Chép vào ổ C: ảo rồi chạy bằng đường dẫn C:\: ổ Z: đã bị gỡ nên Wine không đổi được
-      # đường dẫn Mac, và bản CrossOver crash (mã 139) khi gặp đường dẫn như vậy.
+      # Copy into the virtual C: drive and run via a C:\ path: the Z: drive is removed so Wine cannot translate
+      # Mac paths, and the CrossOver build crashes (code 139) on such paths.
       local inbox="$WINEPREFIX/drive_c/users/$USER/Downloads/DBox"
       mkdir -p "$inbox"
       cp -c "$out" "$inbox/$key.exe" 2>/dev/null || cp "$out" "$inbox/$key.exe"
@@ -83,7 +83,7 @@ install_from_catalog() { # key
   [[ "$found" -eq 1 ]] || die "Không thấy key '$want' trong catalog. Xem apps/catalog.tsv."
 }
 
-# --- Điều phối ---------------------------------------------------------------
+# --- Dispatch ---------------------------------------------------------------
 case "${1:-default}" in
   builtins) provision_builtins ;;
   all)

@@ -1,5 +1,5 @@
-// Bộ icon SVG thống nhất của DBox. Tất cả dùng currentColor (màu đặt bằng CSS `color`),
-// viewBox 24x24, nét 1.6, không có màu cứng. Dùng: icon("folder") hoặc ICONS.folder.
+// DBox's unified SVG icon set. All use currentColor (color set via CSS `color`),
+// viewBox 24x24, stroke 1.6, no hard-coded colors. Usage: icon("folder") or ICONS.folder.
 const svg = (body, cls) =>
   `<svg class="i i-${cls}" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" ` +
   `stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
@@ -26,10 +26,10 @@ const defs = {
 
 export const ICONS = Object.fromEntries(Object.entries(defs).map(([k, v]) => [k, svg(v, k)]));
 
-/** Icon theo tên; tên lạ rơi về icon "file". */
+/** Icon by name; an unknown name falls back to the "file" icon. */
 export const icon = (name) => ICONS[name] || ICONS.file;
 
-/** Icon cho một app trong danh sách (khoá app Wine) theo loại. */
+/** Icon for an app in the list (Wine app key) by type. */
 const APP_ICON = { notepad: "file", wordpad: "file", winefile: "computer", control: "exe", wineconsole: "exe",
   taskmgr: "exe", regedit: "dll", firefox: "exe", "7zip": "zip", notepadpp: "file", unikey: "exe" };
 export const appIcon = (key) => icon(APP_ICON[key] || "exe");

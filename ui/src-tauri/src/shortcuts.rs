@@ -1,5 +1,6 @@
-// Quản lý shortcut trên desktop: đổi tên, xoá, dọn shortcut hỏng. Chỉ đụng vào file .lnk (và .exe
-// thả trực tiếp trên Desktop) nằm trong Desktop / Start Menu của ổ C: ảo. Xoá shortcut KHÔNG gỡ app.
+// Desktop shortcut management: rename, delete, clean up broken shortcuts. Only touches .lnk files (and .exe
+// dropped directly on the Desktop) inside the virtual C: drive's Desktop / Start Menu.
+// Deleting a shortcut does NOT uninstall the app.
 
 use std::path::{Path, PathBuf};
 
@@ -9,8 +10,8 @@ fn ext_of(p: &Path) -> String {
     p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }
 
-/// Kiểm tra `path` là file thường (không phải symlink) nằm trong Desktop hoặc Start Menu của
-/// `prefix`, và (sau canonicalize) vẫn nằm trong drive_c. Trả về đường dẫn đã canonicalize.
+/// Checks that `path` is a regular file (not a symlink) inside the Desktop or Start Menu of
+/// `prefix`, and (after canonicalize) still inside drive_c. Returns the canonicalized path.
 fn checked(prefix: &Path, path: &str) -> Result<PathBuf, String> {
     let bad = || "Đường dẫn không nằm trong Desktop hoặc Start Menu của ổ C: ảo.".to_string();
     let raw = Path::new(path);
@@ -49,7 +50,7 @@ pub fn rename(prefix: &Path, path: &str, new_name: &str) -> Result<String, Strin
     let n = valid_name(new_name)?;
     let dest = p.with_file_name(format!("{n}.{}", ext_of(&p)));
     if dest.exists() && dest != p {
-        // Cho phép đổi hoa/thường của chính nó; còn lại không ghi đè.
+        // Allow changing only the case of its own name; otherwise do not overwrite.
         let same = std::fs::canonicalize(&dest).map(|d| d == p).unwrap_or(false);
         if !same {
             return Err(format!("Đã có mục tên \"{n}\"."));
@@ -64,7 +65,7 @@ pub fn delete(prefix: &Path, path: &str) -> Result<(), String> {
     std::fs::remove_file(p).map_err(|e| e.to_string())
 }
 
-/// Shortcut (.lnk) hỏng trên Desktop và Start Menu.
+/// Broken shortcuts (.lnk) on the Desktop and Start Menu.
 pub fn broken_list(prefix: &Path) -> Vec<PathBuf> {
     let mut files = vec![];
     for d in desktop_dirs(prefix).into_iter().chain(start_menu_dirs(prefix)) {
@@ -76,7 +77,7 @@ pub fn broken_list(prefix: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// Xoá mọi shortcut hỏng. Trả về số file đã xoá.
+/// Deletes every broken shortcut. Returns the number of files deleted.
 pub fn clean_broken(prefix: &Path) -> usize {
     broken_list(prefix).iter().filter(|p| delete(prefix, &p.display().to_string()).is_ok()).count()
 }
@@ -95,7 +96,7 @@ pub fn delete_shortcut(path: String) -> Result<(), String> {
     r
 }
 
-/// Số shortcut hỏng (để hỏi xác nhận trước khi dọn).
+/// Number of broken shortcuts (to ask for confirmation before cleaning up).
 #[tauri::command]
 pub fn count_broken_shortcuts() -> usize {
     broken_list(&crate::prefix_dir()).len()
@@ -121,7 +122,7 @@ mod tests {
         p
     }
 
-    /// .lnk tối thiểu: header + LinkInfo chứa LocalBasePath (đủ cho lnk.rs).
+    /// Minimal .lnk: header + LinkInfo containing LocalBasePath (enough for lnk.rs).
     fn build_lnk(target: &str) -> Vec<u8> {
         let mut d = vec![0u8; 0x4C];
         d[0] = 0x4C;
@@ -168,15 +169,15 @@ mod tests {
         assert!(delete(&pre, &out.display().to_string()).is_err());
         assert!(rename(&pre, &out.display().to_string(), "y").is_err());
         assert!(out.exists());
-        // File khác .lnk/.exe, hoặc ngoài Desktop/Start Menu, trong drive_c cũng bị chặn.
+        // Files other than .lnk/.exe, or outside Desktop/Start Menu, are also blocked even inside drive_c.
         std::fs::write(desk(&pre).join("a.txt"), b"x").unwrap();
         assert!(delete(&pre, &desk(&pre).join("a.txt").display().to_string()).is_err());
         std::fs::write(pre.join("drive_c/x.lnk"), b"x").unwrap();
         assert!(delete(&pre, &pre.join("drive_c/x.lnk").display().to_string()).is_err());
-        // Thư mục trên Desktop không bị xoá.
+        // A folder on the Desktop is not deleted.
         std::fs::create_dir_all(desk(&pre).join("Game")).unwrap();
         assert!(delete(&pre, &desk(&pre).join("Game").display().to_string()).is_err());
-        // Đường dẫn dùng ".." để thoát ra ngoài.
+        // A path that uses ".." to escape.
         let sneaky = format!("{}/../../../../../../dbox-sc-out-{}.lnk", desk(&pre).display(), std::process::id());
         let _ = delete(&pre, &sneaky);
         assert!(out.exists());
@@ -200,7 +201,7 @@ mod tests {
     #[test]
     fn don_shortcut_hong() {
         let pre = fake_prefix("d");
-        // .lnk tối thiểu trỏ tới C:\gone\x.exe (không tồn tại): dùng parser thật qua file mẫu.
+        // Minimal .lnk pointing to C:\gone\x.exe (does not exist): use the real parser via a sample file.
         let lnk = build_lnk("C:\\gone\\x.exe");
         let alive_dir = pre.join("drive_c/live");
         std::fs::create_dir_all(&alive_dir).unwrap();

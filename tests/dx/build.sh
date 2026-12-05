@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Biên dịch dxtest.exe (64-bit) và dxtest32.exe (32-bit, như phần lớn game cũ).
-# Cần: brew install mingw-w64
+# Build dxtest.exe (64-bit) and dxtest32.exe (32-bit, like most old games).
+# Requires: brew install mingw-w64
 set -euo pipefail
 cd "$(dirname "$0")"
 FLAGS=(-O2 -mwindows -Wall)

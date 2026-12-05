@@ -1,12 +1,12 @@
-// Nhập file vào DBox theo hai bước: LẬP KẾ HOẠCH (phân loại, không đụng tới đĩa) rồi THỰC HIỆN
-// (chép/giải nén, có tiến độ và huỷ). Giao diện hiện kế hoạch cho người dùng xác nhận/đổi hành
-// động giữa hai bước (ui/src/import-dialog.js).
+// Import files into DBox in two steps: PLAN (classify, no disk access) then EXECUTE
+// (copy/extract, with progress and cancel). The UI shows the plan so the user can confirm/change the action
+// between the two steps (ui/src/import-dialog.js).
 //
-// Hành động (action) cho mỗi mục:
-//   install  chép vào Downloads\DBox rồi chạy như trình cài đặt
-//   run      chép vào Downloads\DBox rồi chạy (không để icon trên desktop)
-//   desktop  chép vào Desktop (thành icon); .exe thì chạy luôn
-//   extract  giải nén .zip vào Downloads\DBox\<tên>\
+// Action for each item:
+//   install  copy into Downloads\DBox then run as an installer
+//   run      copy into Downloads\DBox then run (no icon on the desktop)
+//   desktop  copy to the Desktop (as an icon); an .exe is also run
+//   extract  extract the .zip into Downloads\DBox\<name>\
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,7 +17,7 @@ use tauri::Emitter;
 
 use crate::importer::{ext_of, launch_for_dir, looks_like_installer, run_exe, stem_of, to_windows, unique, user_dir, Imported, Launch};
 
-/// Số mục tối đa mỗi lần nhập.
+/// Maximum number of items per import.
 pub const MAX_ITEMS: usize = 20;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -26,15 +26,15 @@ pub struct PlanItem {
     pub name: String,
     /// installer | msi | app | zip | folder | script | unsupported
     pub kind: String,
-    /// Hành động đang chọn (một trong `options`).
+    /// The selected action (one of `options`).
     pub action: String,
-    /// Các hành động được phép cho loại này.
+    /// Actions allowed for this kind.
     pub options: Vec<String>,
-    /// Thư mục đích trong ổ C: ảo, dạng Windows, ứng với từng hành động trong `options`.
+    /// Destination folder in the virtual C: drive, Windows form, for each action in `options`.
     pub dests: Vec<String>,
-    /// Dung lượng (byte); thư mục thì tổng các file bên trong.
+    /// Size (bytes); for a folder, the total of the files inside.
     pub size: u64,
-    /// Bỏ qua mục này khi thực hiện (mặc định bật cho file không hỗ trợ và .bat/.cmd).
+    /// Skip this item when executing (on by default for unsupported files and .bat/.cmd).
     pub skip: bool,
     pub warning: Option<String>,
     pub error: Option<String>,
@@ -43,7 +43,7 @@ pub struct PlanItem {
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Plan {
     pub items: Vec<PlanItem>,
-    /// Số mục bị bỏ vì vượt giới hạn MAX_ITEMS.
+    /// Number of items dropped because they exceed the MAX_ITEMS limit.
     pub dropped: usize,
     pub max: usize,
 }
@@ -67,7 +67,7 @@ fn dir_size(p: &Path) -> u64 {
     }
 }
 
-/// Thư mục đích (Unix) của một hành động.
+/// Destination folder (Unix) of an action.
 fn dest_dir(prefix: &Path, action: &str) -> PathBuf {
     let home = user_dir(prefix);
     match action {
@@ -81,7 +81,7 @@ fn win_dir(prefix: &Path, action: &str) -> String {
     format!("{}\\", to_windows(prefix, &d).unwrap_or_default())
 }
 
-/// Phân loại một đường dẫn. Chỉ đọc, không ghi gì.
+/// Classify a path. Read-only, writes nothing.
 pub fn classify(prefix: &Path, src: &Path) -> PlanItem {
     let src = match std::fs::symlink_metadata(src) {
         Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf()),
@@ -134,13 +134,13 @@ pub fn classify(prefix: &Path, src: &Path) -> PlanItem {
     it.dests = options.iter().map(|a| win_dir(prefix, a)).collect();
     it.skip = false;
     if kind == "script" {
-        it.skip = true; // phải bật có chủ ý
+        it.skip = true; // must be turned on deliberately
         it.warning = Some("File .bat/.cmd có thể chạy lệnh bất kỳ trong ổ C: ảo. Chỉ chạy nếu bạn tin nguồn của file.".into());
     }
     it
 }
 
-/// Lập kế hoạch cho các đường dẫn được thả/chọn. Không có tác dụng phụ.
+/// Plan the dropped/selected paths. No side effects.
 pub fn plan(prefix: &Path, paths: &[String]) -> Plan {
     let items = paths.iter().take(MAX_ITEMS).map(|p| classify(prefix, Path::new(p))).collect();
     Plan { items, dropped: paths.len().saturating_sub(MAX_ITEMS), max: MAX_ITEMS }
@@ -151,7 +151,7 @@ pub enum Outcome {
     Failed(String),
 }
 
-/// Đảm bảo `p` nằm trong drive_c của prefix (đã canonicalize phần tồn tại gần nhất).
+/// Ensure `p` is inside the prefix's drive_c (the nearest existing part is canonicalized).
 fn ensure_in_drive_c(prefix: &Path, p: &Path) -> Result<(), String> {
     let root = std::fs::canonicalize(prefix.join("drive_c")).map_err(|e| e.to_string())?;
     let mut probe = p;
@@ -168,7 +168,7 @@ fn ensure_in_drive_c(prefix: &Path, p: &Path) -> Result<(), String> {
     }
 }
 
-/// Chạy `cmd` và theo dõi tiến độ bằng cách đo dung lượng `watch`. Huỷ thì giết tiến trình.
+/// Run `cmd` and track progress by measuring the size of `watch`. On cancel, kill the process.
 fn run_watched(
     mut cmd: Command,
     watch: &Path,
@@ -204,7 +204,7 @@ fn remove_path(p: &Path) {
     }
 }
 
-/// Chép (nhân bản APFS nếu được). Huỷ hoặc lỗi thì xoá phần đã chép dở.
+/// Copy (APFS clone if possible). On cancel or error, delete the partial copy.
 fn copy_watched(src: &Path, dest: &Path, cancel: &AtomicBool, on_progress: &dyn Fn(u64)) -> Result<(), Outcome> {
     if let Some(d) = dest.parent() {
         std::fs::create_dir_all(d).map_err(|e| Outcome::Failed(e.to_string()))?;
@@ -227,9 +227,9 @@ fn copy_watched(src: &Path, dest: &Path, cancel: &AtomicBool, on_progress: &dyn 
     Err(Outcome::Failed(format!("Không chép được {}", src.display())))
 }
 
-/// Thực hiện một mục đã lập kế hoạch. `on_progress(đã_xong_byte)`; tổng là `item.size`.
+/// Execute a planned item. `on_progress(bytes_done)`; the total is `item.size`.
 pub fn execute_item(prefix: &Path, item: &PlanItem, cancel: &AtomicBool, on_progress: &dyn Fn(u64)) -> Result<Imported, Outcome> {
-    // Phân loại lại: không tin kế hoạch từ giao diện, chỉ lấy hành động nếu loại này cho phép.
+    // Classify again: do not trust the plan from the UI, only take the action if this kind allows it.
     let fresh = classify(prefix, Path::new(&item.source));
     if let Some(e) = fresh.error {
         return Err(Outcome::Failed(e));
@@ -254,7 +254,7 @@ pub fn execute_item(prefix: &Path, item: &PlanItem, cancel: &AtomicBool, on_prog
                 copy_watched(&src, &dest, cancel, on_progress)?;
             }
             let (l, m) = launch_for_dir(prefix, &dest);
-            // Không có file cài: để trên Desktop làm icon, không tự mở.
+            // No installer: leave it on the Desktop as an icon, do not open it.
             let installer = l.as_ref().map(|l| l.loose).unwrap_or(false);
             let msg = if installer { m } else { "Đã thêm vào màn hình".into() };
             (if is_zip { "zip" } else { "folder" }, dest, if installer { l } else { None }, msg)
@@ -319,11 +319,11 @@ fn extract_watched(src: &Path, dest: &Path, cancel: &AtomicBool, on_progress: &d
     }
 }
 
-/// Phiên bản không tiến độ, không huỷ: cho đường nhập cũ (importer::import).
+/// Version without progress or cancel: for the old import path (importer::import).
 pub fn import_one(prefix: &Path, src: &Path) -> Result<Imported, String> {
     let mut it = classify(prefix, src);
     if let Some(e) = it.error.take() {
-        // Giữ hành vi cũ: file không hỗ trợ trả Ok(kind "unsupported"), không tìm thấy trả Err.
+        // Keep the old behavior: an unsupported file returns Ok(kind "unsupported"), a missing one returns Err.
         if it.kind == "unsupported" && src.exists() {
             return Ok(Imported { source: it.source, kind: "unsupported".into(), dest: String::new(), win_path: String::new(), launch: None, message: e });
         }
@@ -336,7 +336,7 @@ pub fn import_one(prefix: &Path, src: &Path) -> Result<Imported, String> {
     })
 }
 
-// ---- Lệnh Tauri ---------------------------------------------------------------
+// ---- Tauri commands ---------------------------------------------------------------
 
 static CANCEL: AtomicBool = AtomicBool::new(false);
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -346,7 +346,7 @@ pub fn import_plan(paths: Vec<String>) -> Plan {
     plan(&crate::prefix_dir(), &paths)
 }
 
-/// Báo tiến độ (sự kiện "import-progress").
+/// Report progress ("import-progress" event).
 fn emit(app: &tauri::AppHandle, index: usize, total: usize, name: &str, state: &str, done: u64, bytes: u64) {
     let _ = app.emit(
         "import-progress",
@@ -407,7 +407,7 @@ pub fn import_cancel() {
     CANCEL.store(true, Ordering::SeqCst);
 }
 
-/// Hộp thoại chọn file của macOS ("Mở file…"). Trả danh sách đường dẫn; huỷ thì trả rỗng.
+/// macOS file picker ("Open file…"). Returns the list of paths; returns empty on cancel.
 #[tauri::command(async)]
 pub fn import_pick() -> Vec<String> {
     let script = r#"set fs to choose file with prompt "Chọn file hoặc .zip để nhập vào DBox" with multiple selections allowed
@@ -418,7 +418,7 @@ end repeat
 return out"#;
     match Command::new("/usr/bin/osascript").arg("-e").arg(script).output() {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
-        _ => vec![], // người dùng bấm Huỷ (mã -128) hoặc không mở được
+        _ => vec![], // the user clicked Cancel (code -128) or it could not be opened
     }
 }
 
@@ -497,11 +497,11 @@ mod tests {
         let imp = ok.ok().expect("chép được");
         assert!(Path::new(&imp.dest).is_file() && imp.dest.contains("drive_c"));
         assert_eq!(imp.launch.unwrap().loose, false);
-        // Hành động không hợp lệ bị từ chối.
+        // Invalid action is rejected.
         let mut bad = it.clone();
         bad.action = "extract".into();
         assert!(matches!(execute_item(&prefix, &bad, &AtomicBool::new(false), &|_| {}), Err(Outcome::Failed(_))));
-        // Huỷ ngay: không để lại file dở trên Desktop.
+        // Cancel immediately: leave no partial file on the Desktop.
         let before = std::fs::read_dir(prefix.join("drive_c/users")).unwrap().count();
         let r = execute_item(&prefix, &it, &AtomicBool::new(true), &|_| {});
         assert!(matches!(r, Err(Outcome::Cancelled)));

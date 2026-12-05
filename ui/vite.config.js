@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 
-// Tauri mong frontend chạy ở cổng cố định khi dev.
+// Tauri expects the frontend on a fixed port in dev.
 export default defineConfig({
   clearScreen: false,
   server: {

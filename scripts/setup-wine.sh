@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Tải Wine Staging (bản dựng sẵn của Gcenx, github.com/Gcenx/macOS_Wine_builds) vào
-# $RUNTIME_DIR/wine-staging. Dùng cho bản dev (bộ chạy "staging") và làm nguồn thư viện x86_64
+# Download Wine Staging (prebuilt by Gcenx, github.com/Gcenx/macOS_Wine_builds) into
+# $RUNTIME_DIR/wine-staging. Used by the dev build ("staging" backend) and as the source of x86_64 libraries
 # (freetype, gnutls, SDL2...) khi build Wine CrossOver (scripts/build-wine-cx.sh).
-# Bản release của DBox đã kèm Wine; không cần chạy script này.
+# The DBox release already bundles Wine; this script is not needed there.
 . "$(dirname "$0")/config.sh"
 
 VER="${WINE_STAGING_VERSION:-11.21}"

@@ -1,10 +1,10 @@
-// Khung cửa sổ HTML dùng lại được (File Manager là khách hàng đầu tiên).
+// Reusable HTML window frame (File Manager is the first client).
 //   const w = createWindow({ title, width, height, icon, onClose });
-//   w.body      phần nội dung (DOM) để bạn đổ giao diện vào
+//   w.body      content area (DOM) where you render the UI
 //   w.setTitle(t), w.focus(), w.close()
-// Khung có title bar (kéo để di chuyển trong màn hình DBox), kéo cạnh/góc để đổi cỡ, nút phóng to
-// và nút đóng. Mọi cửa sổ nằm trong #winlayer; main.js theo dõi class "hidden" của #winlayer để
-// báo overlay (set_overlay), nên cửa sổ Wine không nâng lên che khung này.
+// The frame has a title bar (drag to move inside the DBox screen), edge/corner drag to resize, a maximize button
+// and a close button. All windows live in #winlayer; main.js watches the "hidden" class of #winlayer to
+// report the overlay (set_overlay), so Wine windows are not raised over this frame.
 import "./window.css";
 
 const layer = () => document.querySelector("#winlayer");
@@ -59,7 +59,7 @@ export function createWindow({ title = "", width = 860, height = 540, icon = "",
   el.addEventListener("pointerdown", () => api.focus(), true);
   el.querySelector(".hw-close").onclick = api.close;
 
-  // Kéo để di chuyển (giữ trong khung).
+  // Drag to move (kept inside the frame).
   const bar = el.querySelector(".hw-bar");
   let maxed = null;
   function drag(ev, onMove) {
@@ -78,7 +78,7 @@ export function createWindow({ title = "", width = 860, height = 540, icon = "",
       el.style.top = Math.min(Math.max(0, r.t + dy), Math.max(0, b.height - r.h)) + "px";
     });
   });
-  // Đổi cỡ.
+  // Resize.
   el.querySelectorAll(".hw-rz").forEach((h) => h.addEventListener("pointerdown", (ev) => {
     if (maxed) return;
     const d = h.dataset.d;
@@ -87,7 +87,7 @@ export function createWindow({ title = "", width = 860, height = 540, icon = "",
       if (d.includes("s")) el.style.height = Math.min(Math.max(MIN_H, r.h + dy), b.height - r.t) + "px";
     });
   }));
-  // Phóng to.
+  // Maximize.
   const toggleMax = () => {
     if (maxed) {
       Object.assign(el.style, maxed); maxed = null; el.classList.remove("hw--max");

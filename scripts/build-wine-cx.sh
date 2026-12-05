@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Build Wine từ mã nguồn CrossOver chính thức (CodeWeavers công bố theo LGPL) để chạy DXMT
-# (Direct3D 10/11 sang Metal). Wine Staging thuần không xuất các hàm winemac.drv mà DXMT cần
-# ("Wine has no exported symbols needed by DXMT"); bản CrossOver thì có.
+# Build Wine from the official CrossOver source (published by CodeWeavers under the LGPL) to run DXMT
+# (Direct3D 10/11 to Metal). Plain Wine Staging does not export the winemac.drv functions DXMT needs
+# ("Wine has no exported symbols needed by DXMT"); the CrossOver build does.
 #
-# Không cần Homebrew bản Intel (cần sudo): thư viện x86_64 (freetype, gnutls, SDL2, vulkan...)
-# lấy từ bản Wine Staging đã cài (runtime/wine-staging), header lấy từ Homebrew ARM (header không
-# phụ thuộc kiến trúc). Build x86_64 qua Rosetta, WoW64 (một bản Wine chạy cả app 32 và 64-bit).
-# Công thức tham khảo: github.com/srimanachanta/winecx-dist, github.com/sowoky/osxEQL.
+# No Intel Homebrew needed (it requires sudo): the x86_64 libraries (freetype, gnutls, SDL2, vulkan...)
+# come from the installed Wine Staging build (runtime/wine-staging); headers come from ARM Homebrew (headers
+# are architecture-independent). Builds x86_64 under Rosetta, WoW64 (one Wine build runs 32- and 64-bit apps).
+# Reference recipes: github.com/srimanachanta/winecx-dist, github.com/sowoky/osxEQL.
 #
-# Dùng: scripts/build-wine-cx.sh [phiên bản]      (mặc định 26.2.0)
-# Kết quả: runtime/wine-cx-<phiên bản>/bin/wine     Log: log/build-wine-cx.log
-# Cần: brew install mingw-w64 bison freetype gnutls sdl2 vulkan-headers
+# Usage: scripts/build-wine-cx.sh [version]      (default 26.2.0)
+# Output: runtime/wine-cx-<version>/bin/wine     Log: log/build-wine-cx.log
+# Requires: brew install mingw-w64 bison freetype gnutls sdl2 vulkan-headers
 . "$(dirname "$0")/config.sh"
 set +e
 
@@ -51,23 +51,23 @@ step "3/6 Chuẩn bị thư viện x86_64 và header"
 if [[ ! -f "$BUILD/Makefile" || "${RECONFIGURE:-}" == 1 ]]; then
 rm -rf "$DEPS"; mkdir -p "$DEPS/lib" "$DEPS/include"
 cp -a "$STAGING_LIB"/*.dylib "$DEPS/lib/"
-# Đặt tên cài đặt "@rpath/<tên file có phiên bản>" cho mọi thư viện (rồi ký lại, vì đổi tên làm mất
-# chữ ký). configure rút tên thư viện Wine sẽ dlopen lúc chạy bằng `otool -L | sed "s/^.*\/\(lib...\)/"`
-# (aclocal.m4, WINE_CHECK_SONAME): cần có "/" trước tên. Bản Gcenx đặt tên trần ("libfreetype.dylib")
-# nên configure ghi cả dòng "libfreetype.dylib (compatibility version ...)" và Wine không nạp được
-# freetype/gnutls khi chạy. Với "@rpath/..." configure ghi "libfreetype.6.dylib" như bản Gcenx.
+# Set the install name "@rpath/<versioned file name>" on every library (then re-sign, since renaming breaks the
+# signature). configure extracts the library names Wine will dlopen at run time with `otool -L | sed "s/^.*\/\(lib...\)/"`
+# (aclocal.m4, WINE_CHECK_SONAME): a "/" is required before the name. The Gcenx build uses bare names ("libfreetype.dylib"),
+# so configure records the whole line "libfreetype.dylib (compatibility version ...)" and Wine cannot load
+# freetype/gnutls at run time. With "@rpath/..." configure records "libfreetype.6.dylib" like the Gcenx build.
 for f in "$DEPS/lib"/*.dylib; do
   [[ -L "$f" ]] && continue
   install_name_tool -id "@rpath/$(basename "$f")" "$f" >>"$LOGF" 2>&1
   codesign -f -s - "$f" >>"$LOGF" 2>&1
 done
-# Chỉ đưa vào đúng header cần (header khác trong Homebrew ARM có thể phụ thuộc kiến trúc).
+# Copy in only the headers we need (other headers in ARM Homebrew may be architecture-dependent).
 for h in freetype2 gnutls SDL2 vulkan vk_video; do ln -s "$BREW/include/$h" "$DEPS/include/$h"; done
 fi
 
 export PATH="$BREW/opt/bison/bin:$BREW/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-# Ghi rõ -arch x86_64: /usr/bin/clang là lớp vỏ của Xcode, gọi clang thật mà không giữ
-# kiến trúc của `arch -x86_64`, nên nếu không ghi sẽ biên dịch ra arm64.
+# Pass -arch x86_64 explicitly: /usr/bin/clang is an Xcode shim that calls the real clang without keeping
+# the architecture of `arch -x86_64`, so without it the build would produce arm64.
 export CC="clang -arch x86_64" CXX="clang++ -arch x86_64"
 export i386_CC=i686-w64-mingw32-gcc x86_64_CC=x86_64-w64-mingw32-gcc
 export MACOSX_DEPLOYMENT_TARGET=10.15
@@ -78,12 +78,12 @@ export LDFLAGS="-L$DEPS/lib -Wl,-headerpad_max_install_names -Wl,-rpath,@loader_
 export FREETYPE_CFLAGS="-I$DEPS/include/freetype2" FREETYPE_LIBS="-L$DEPS/lib -lfreetype"
 export GNUTLS_CFLAGS="-I$DEPS/include" GNUTLS_LIBS="-L$DEPS/lib -lgnutls"
 export SDL2_CFLAGS="-I$DEPS/include/SDL2 -D_THREAD_SAFE" SDL2_LIBS="-L$DEPS/lib -lSDL2"
-export PKG_CONFIG_LIBDIR=/nonexistent   # không để pkg-config trả về thư viện ARM của Homebrew
+export PKG_CONFIG_LIBDIR=/nonexistent   # do not let pkg-config return Homebrew's ARM libraries
 
-# Không truyền --with-opengl: cờ đó bắt buộc có EGL (OpenGL kiểu Linux). Trên macOS winemac.drv
-# dùng OpenGL qua CGL của Apple, được build mặc định (D3D9 của Wine vẽ bằng đường này).
+# Do not pass --with-opengl: that flag requires EGL (Linux-style OpenGL). On macOS, winemac.drv
+# uses OpenGL through Apple's CGL, which is built by default (Wine's D3D9 renders through this path).
 step "4/6 configure (x86_64 qua Rosetta, WoW64)"
-# Đã configure rồi thì dùng lại (make chạy tiếp từ chỗ dừng). Cấu hình lại: RECONFIGURE=1.
+# If already configured, reuse it (make resumes where it stopped). To reconfigure: RECONFIGURE=1.
 if [[ -f "$BUILD/Makefile" && "${RECONFIGURE:-}" != 1 ]]; then
   log "Dùng lại thư mục build đã configure ($BUILD)"; cd "$BUILD" || fail "cd build"
 else
@@ -99,10 +99,10 @@ arch -x86_64 "$SRC/configure" \
 grep -E "^configure: (WARNING|error)|could not find|won't be supported" "$LOGF" | tail -20 >>"$LOGF.tomtat"
 fi
 
-# Công cụ phụ dựng trong lúc build (vd tools/sfnt2fon tạo font) liên kết libfreetype.dylib bằng
-# tên trần. Không dùng được DYLD_*_LIBRARY_PATH (macOS xoá các biến này khi chạy arch/make, là
-# chương trình hệ thống được SIP bảo vệ). dyld có tìm trong thư mục hiện tại (thư mục build),
-# nên đặt symlink tới thư viện ở đó.
+# Helper tools built during the build (e.g. tools/sfnt2fon, which generates fonts) link libfreetype.dylib by
+# its bare name. DYLD_*_LIBRARY_PATH cannot be used (macOS strips these variables when running arch/make, which are
+# SIP-protected system programs). dyld does search the current directory (the build directory),
+# so put a symlink to the library there.
 for f in "$DEPS/lib"/*.dylib; do ln -sf "$f" "$BUILD/$(basename "$f")"; done
 step "5/6 make (khoảng 30-60 phút)"
 arch -x86_64 make -j"$(sysctl -n hw.ncpu)" >>"$LOGF" 2>&1 || fail "make lỗi (xem $LOGF)"
@@ -110,9 +110,9 @@ arch -x86_64 make -j"$(sysctl -n hw.ncpu)" >>"$LOGF" 2>&1 || fail "make lỗi (x
 step "6/6 Cài vào $DEST"
 rm -rf "$DEST.new"; mkdir -p "$DEST.new"
 arch -x86_64 make install-lib DESTDIR="$DEST.new" >>"$LOGF" 2>&1 || fail "make install-lib lỗi"
-cp -a "$DEPS/lib/"*.dylib "$DEST.new/lib/"   # thư viện x86_64 đi kèm (rpath @loader_path/../../)
-# Wine Gecko (trình duyệt nhúng) và Wine Mono (.NET): thiếu thì mỗi lần tạo ổ C: ảo Wine hiện hộp
-# thoại mời tải về. Phải đúng phiên bản bản Wine này yêu cầu (dlls/appwiz.cpl/addons.c).
+cp -a "$DEPS/lib/"*.dylib "$DEST.new/lib/"   # bundled x86_64 libraries (rpath @loader_path/../../)
+# Wine Gecko (embedded browser) and Wine Mono (.NET): if missing, Wine shows a dialog offering to download them
+# every time a virtual C: drive is created. Versions must match what this Wine build requires (dlls/appwiz.cpl/addons.c).
 GV=$(sed -n 's/^#define GECKO_VERSION "\(.*\)"/\1/p' "$SRC/dlls/appwiz.cpl/addons.c")
 MV=$(sed -n 's/^#define MONO_VERSION "\(.*\)"/\1/p' "$SRC/dlls/appwiz.cpl/addons.c")
 SHARE_STAGING="$(dirname "$STAGING_LIB")/share/wine"

@@ -1,5 +1,5 @@
-/* Khung cửa sổ HTML (window.js). Không đặt z-index: thứ tự cửa sổ theo thứ tự DOM, và Start menu,
-   hộp thoại phía sau trong DOM vẫn nằm trên. */
+/* HTML window frame (window.js). No z-index is set: window order follows DOM order, and the Start menu,
+   dialogs later in the DOM still stay on top. */
 #winlayer { position: absolute; left: 0; top: 0; right: 0; bottom: 44px; pointer-events: none; overflow: hidden; }
 .hw { position: absolute; display: flex; flex-direction: column; pointer-events: auto;
   background: #f7f9fd; color: #1a2740; border-radius: 10px; overflow: hidden;

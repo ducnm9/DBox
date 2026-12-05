@@ -1,6 +1,6 @@
-// File Manager trong app: duyệt ổ C: ảo bằng list_dir (Rust, fs_browse.rs), không khởi động Wine.
-// Dùng từ nơi khác: window.openFileManager("C:\\users\\...")  (không tham số = gốc ổ C:).
-// Danh sách lớn (System32) được vẽ ảo hoá: chỉ tạo DOM cho các hàng đang nhìn thấy.
+// In-app File Manager: browse the virtual C: drive via list_dir (Rust, fs_browse.rs), without starting Wine.
+// Use from elsewhere: window.openFileManager("C:\\users\\...")  (no argument = root of C:).
+// Large lists (System32) are rendered virtualized: DOM is created only for the visible rows.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createWindow } from "./window.js";
@@ -36,7 +36,7 @@ function el(tag, cls, text) {
   return e;
 }
 
-let current = null; // File Manager đang mở (một cửa sổ duy nhất)
+let current = null; // the open File Manager (only one window)
 
 export function openFileManager(winPath) {
   if (current) {
@@ -88,7 +88,7 @@ function buildFileManager() {
     go, token: 0,
   };
 
-  // ---- điều hướng ---------------------------------------------------------
+  // ---- navigation ---------------------------------------------------------
   async function go(p, { push = true, keepSel = null } = {}) {
     const my = ++S.token;
     let list;
@@ -124,7 +124,7 @@ function buildFileManager() {
     flash.t = setTimeout(updateStatus, 4000);
   }
 
-  // ---- dữ liệu hiển thị ---------------------------------------------------
+  // ---- displayed data -----------------------------------------------------
   function computeRows() {
     const f = S.filter.trim().toLowerCase();
     let r = S.all.filter((e) => (S.showHidden || !e.system) && (!f || e.name.toLowerCase().includes(f)));
@@ -135,7 +135,7 @@ function buildFileManager() {
       kind: (a, b) => kindLabel(a).localeCompare(kindLabel(b), "vi") || a.name.localeCompare(b.name, "vi"),
       size: (a, b) => a.size - b.size,
     }[key];
-    r = r.slice().sort((a, b) => (b.is_dir - a.is_dir) || cmp(a, b) * dir); // thư mục luôn trước
+    r = r.slice().sort((a, b) => (b.is_dir - a.is_dir) || cmp(a, b) * dir); // folders always first
     S.rows = r;
   }
 
@@ -206,7 +206,7 @@ function buildFileManager() {
     }
   }
 
-  // ---- vẽ ảo hoá ----------------------------------------------------------
+  // ---- virtualized rendering ----------------------------------------------
   const grid = () => S.view === "grid";
   const cols = () => (grid() ? Math.max(1, Math.floor((scrollEl.clientWidth - 8) / CELL_W)) : 1);
   const cellH = () => (grid() ? CELL_H : ROW_H);
@@ -273,7 +273,7 @@ function buildFileManager() {
     stR.textContent = i && i.total_gb > 0 ? `Ổ C:: còn ${i.free_gb.toFixed(1)} GB trống / ${i.total_gb.toFixed(0)} GB` : "";
   }
 
-  // ---- chọn & mở ------------------------------------------------------------
+  // ---- select & open --------------------------------------------------------
   const itemAt = (ev) => {
     const it = ev.target.closest(".fm-item");
     return it ? { i: +it.dataset.i, e: S.rows[+it.dataset.i] } : null;
@@ -303,7 +303,7 @@ function buildFileManager() {
   spacer.addEventListener("dblclick", (ev) => { const x = itemAt(ev); if (x) openEntry(x.e); });
   scrollEl.addEventListener("click", (ev) => { if (!ev.target.closest(".fm-item")) { S.sel.clear(); paintSel(); } });
 
-  // ---- menu chuột phải ----------------------------------------------------
+  // ---- right-click menu ---------------------------------------------------
   const closeCtx = () => ctxEl.classList.add("hidden");
   function showCtx(ev, items) {
     ev.preventDefault();
@@ -361,7 +361,7 @@ function buildFileManager() {
     dlgEl.classList.remove("hidden");
   }
 
-  // ---- thanh công cụ & phím tắt ---------------------------------------------
+  // ---- toolbar & shortcuts --------------------------------------------------
   root.querySelector(".fm-tools").addEventListener("click", (ev) => {
     const a = ev.target.closest("[data-a]")?.dataset.a;
     if (a === "back") back();

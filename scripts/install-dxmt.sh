@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Cài DXMT (Direct3D 10/11 sang Metal, github.com/3Shain/dxmt) vào một bản Wine build từ mã nguồn
-# CrossOver (scripts/build-wine-cx.sh). Bản Wine Staging thuần KHÔNG dùng được DXMT.
+# Install DXMT (Direct3D 10/11 to Metal, github.com/3Shain/dxmt) into a Wine build made from the CrossOver
+# source (scripts/build-wine-cx.sh). Plain Wine Staging CANNOT use DXMT.
 #
-# Dùng: scripts/install-dxmt.sh <thư mục Wine> <ổ C: ảo> [phiên bản DXMT]
-#       scripts/install-dxmt.sh --remove <thư mục Wine> <ổ C: ảo>     (trả lại d3d11 của Wine)
-# Mặc định DXMT v0.80: bản cuối dùng giấy phép MIT (các bản sau chuyển sang LGPL).
-# Các DLL gốc của Wine được giữ ở <tên>.dll.wined3d để gỡ ra được.
-# Không có ổ C: ảo (vd lúc build runtime để phát hành): truyền "-" làm <ổ C: ảo>.
+# Usage: scripts/install-dxmt.sh <Wine dir> <virtual C: drive> [DXMT version]
+#       scripts/install-dxmt.sh --remove <Wine dir> <virtual C: drive>     (restores Wine's d3d11)
+# Default is DXMT v0.80: the last MIT-licensed release (later releases switched to LGPL).
+# Wine's original DLLs are kept as <name>.dll.wined3d so they can be restored.
+# With no virtual C: drive (e.g. when building the release runtime): pass "-" as <virtual C: drive>.
 . "$(dirname "$0")/config.sh"
 
 remove=0
@@ -31,8 +31,8 @@ if (( remove )); then
 fi
 
 SRC="$DL_DIR/dxmt/$VER"
-# Wine đã có DXMT (bản release: cài sẵn lúc build runtime, nằm trong DBox.app chỉ đọc): chỉ chép
-# winemetal.dll vào ổ C: ảo, không đụng tới thư mục Wine.
+# Wine already has DXMT (release build: installed at runtime build time, inside the read-only DBox.app): only copy
+# winemetal.dll into the virtual C: drive and leave the Wine directory untouched.
 if [[ -f "$LIB/x86_64-unix/winemetal.so" && -f "$LIB/x86_64-windows/d3d11.dll.wined3d" ]]; then
   if [[ "$PFX" != "-" ]]; then
     mkdir -p "$PFX/drive_c/windows/system32" "$PFX/drive_c/windows/syswow64"
@@ -52,7 +52,7 @@ if [[ ! -d "$SRC" ]]; then
 fi
 [[ -f "$SRC/x86_64-unix/winemetal.so" ]] || die "Thiếu $SRC/x86_64-unix/winemetal.so"
 
-# Bản "builtin": DLL nằm trong thư mục của Wine, KHÔNG được đặt override native.
+# "builtin" build: the DLLs live in Wine's directory and must NOT get a native override.
 for a in x86_64-windows i386-windows; do
   for d in "${DLLS[@]}"; do
     [[ -f "$LIB/$a/$d.dll" && ! -f "$LIB/$a/$d.dll.wined3d" ]] && cp -p "$LIB/$a/$d.dll" "$LIB/$a/$d.dll.wined3d"

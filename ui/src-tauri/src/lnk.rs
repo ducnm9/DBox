@@ -1,13 +1,13 @@
-// Đọc shortcut Windows (.lnk, định dạng MS-SHLLINK) để lấy file .exe thật và tham số của nó.
-// Mở thẳng .exe (thay vì `start x.lnk`) giúp DBox theo dõi đúng tiến trình và thêm được tham số
-// tương thích (vd tắt GPU cho app dùng CEF).
+// Reads a Windows shortcut (.lnk, MS-SHLLINK format) to get the real .exe and its arguments.
+// Launching the .exe directly (instead of `start x.lnk`) lets DBox track the right process and add
+// compatibility arguments (e.g. disable GPU for CEF apps).
 //
-// Chỉ đọc phần cần: LinkInfo.LocalBasePath (đường dẫn đích) và StringData (thư mục làm việc,
-// tham số dòng lệnh). Tài liệu: [MS-SHLLINK] Shell Link (.LNK) Binary File Format.
+// Reads only what is needed: LinkInfo.LocalBasePath (target path) and StringData (working directory,
+// command-line arguments). Reference: [MS-SHLLINK] Shell Link (.LNK) Binary File Format.
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Link {
-    /// Đường dẫn Windows của file đích, vd "C:\Program Files (x86)\Garena\Garena\Garena.exe".
+    /// Windows path of the target file, e.g. "C:\Program Files (x86)\Garena\Garena\Garena.exe".
     pub target: String,
     pub args: String,
     pub workdir: String,
@@ -30,7 +30,7 @@ fn u32at(d: &[u8], o: usize) -> Option<u32> {
 fn cstr(d: &[u8], o: usize) -> Option<String> {
     let s = d.get(o..)?;
     let end = s.iter().position(|&b| b == 0)?;
-    // Đường dẫn ANSI: thử UTF-8, không được thì đọc như Latin-1.
+    // ANSI path: try UTF-8, otherwise read as Latin-1.
     Some(String::from_utf8(s[..end].to_vec()).unwrap_or_else(|_| s[..end].iter().map(|&b| b as char).collect()))
 }
 fn wstr(d: &[u8], o: usize) -> Option<String> {
@@ -61,13 +61,13 @@ pub fn parse(d: &[u8]) -> Option<Link> {
         let size = u32at(d, o)? as usize;
         let header = u32at(d, o + 4)? as usize;
         let local = u32at(d, o + 16)? as usize;
-        // Header >= 0x24: có bản Unicode của LocalBasePath.
+        // Header >= 0x24: has a Unicode copy of LocalBasePath.
         let ulocal = if header >= 0x24 { u32at(d, o + 28).unwrap_or(0) as usize } else { 0 };
         link.target = if ulocal != 0 { wstr(d, o + ulocal)? } else if local != 0 { cstr(d, o + local)? } else { String::new() };
         o += size;
     }
     let unicode = flags & IS_UNICODE != 0;
-    // StringData: mỗi chuỗi = số ký tự (u16) + ký tự (UTF-16 nếu IS_UNICODE).
+    // StringData: each string = character count (u16) + characters (UTF-16 if IS_UNICODE).
     let read = |o: &mut usize| -> Option<String> {
         let n = u16at(d, *o)? as usize;
         *o += 2;
@@ -80,7 +80,7 @@ pub fn parse(d: &[u8]) -> Option<Link> {
             *o += n;
             s
         };
-        // Wine tính cả ký tự kết thúc chuỗi vào độ dài (vd tham số rỗng đọc ra "\0"): cắt bỏ.
+        // Wine counts the string terminator in the length (e.g. an empty argument reads as "\0"): trim it.
         Some(s.trim_end_matches('\0').to_string())
     };
     if flags & HAS_NAME != 0 {
@@ -102,7 +102,7 @@ pub fn read(path: &std::path::Path) -> Option<Link> {
     parse(&std::fs::read(path).ok()?)
 }
 
-/// Tách chuỗi tham số kiểu Windows (dấu cách, giữ phần trong ngoặc kép).
+/// Splits a Windows-style argument string (spaces, keeping quoted parts).
 pub fn split_args(s: &str) -> Vec<String> {
     let mut v = vec![];
     let mut cur = String::new();
@@ -130,7 +130,7 @@ mod tests {
 
     #[test]
     fn doc_shortcut_that_cua_garena() {
-        // Shortcut do trình cài Garena tạo trong ổ C: ảo (bỏ qua nếu chưa cài).
+        // Shortcut created by the Garena installer in the virtual C: drive (skipped if not installed).
         let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../runtime/prefix-cx/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Garena/Garena/Garena.lnk");
         if p.exists() {

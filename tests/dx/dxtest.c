@@ -1,15 +1,15 @@
 /*
- * dxtest - chương trình thử DirectX cho DBox (chạy trong Wine).
+ * dxtest - DirectX test program for DBox (runs in Wine).
  *
- * Vẽ nhiều tam giác xoay, đo fps mỗi giây, ghi log, tự thoát sau N giây.
+ * Draws many rotating triangles, measures fps every second, writes a log, exits by itself after N seconds.
  *   dxtest.exe <d3d9|d3d11> [--mode window|fullscreen|borderless] [--seconds N]
  *              [--tris N] [--log Z:\tmp\dxtest.log] [--vsync]
  *
- * window     : cửa sổ thường 960x600.
- * fullscreen : toàn màn hình độc quyền (D3D9 Windowed=FALSE, D3D11 SetFullscreenState).
- * borderless : cửa sổ WS_POPUP phủ kín màn hình (kiểu nhiều game hiện đại).
+ * window     : normal 960x600 window.
+ * fullscreen : exclusive fullscreen (D3D9 Windowed=FALSE, D3D11 SetFullscreenState).
+ * borderless : WS_POPUP window covering the screen (like many modern games).
  *
- * Biên dịch (trên Mac): xem build.sh cùng thư mục.
+ * Build (on Mac): see build.sh in the same directory.
  */
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
@@ -78,7 +78,7 @@ static int pump(void)
     return g_running;
 }
 
-/* Đếm fps; trả về 0 khi hết thời gian. */
+/* Count fps; returns 0 when time is up. */
 typedef struct { LARGE_INTEGER f, t0, last; long frames, total; double min_fps, max_fps; int sec; } fps_t;
 static void fps_init(fps_t *p) { QueryPerformanceFrequency(&p->f); QueryPerformanceCounter(&p->t0); p->last = p->t0; p->frames = p->total = 0; p->min_fps = 1e9; p->max_fps = 0; p->sec = 0; }
 static int fps_tick(fps_t *p, int seconds)
@@ -90,7 +90,7 @@ static int fps_tick(fps_t *p, int seconds)
         double fps = p->frames / dt;
         p->sec++;
         logf_("giay %d: %.1f fps\n", p->sec, fps);
-        if (p->sec > 1) { /* bỏ giây đầu (khởi tạo) */
+        if (p->sec > 1) { /* skip the first second (initialization) */
             if (fps < p->min_fps) p->min_fps = fps;
             if (fps > p->max_fps) p->max_fps = fps;
         }

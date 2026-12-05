@@ -1,12 +1,12 @@
-// "Xuất báo cáo lỗi": gói mọi thứ cần để chẩn đoán vào một file zip trong ~/Downloads.
+// "Export error report": bundles everything needed for diagnosis into one zip file in ~/Downloads.
 //
-//   system.txt   máy, macOS, Wine, Rosetta, ổ C: ảo, các khoá registry liên quan
-//   runs.json    các lần chạy app gần đây (trạng thái, mã thoát, lỗi phát hiện được)
-//   windows.json cửa sổ Windows đang mở
-//   apps/        log của lần chạy được chọn (hoặc 5 lần gần nhất) + bản chụp ngăn xếp
-//   dbox.log     log của chính DBox
+//   system.txt   machine, macOS, Wine, Rosetta, virtual C: drive, relevant registry keys
+//   runs.json    recent app runs (state, exit code, detected errors)
+//   windows.json currently open Windows windows
+//   apps/        logs of the selected run (or the last 5 runs) + stack snapshot
+//   dbox.log     DBox's own log
 //
-// Trước khi nén: thay thư mục nhà bằng "~" và tên người dùng bằng "<user>" trong mọi file.
+// Before compressing: replace the home directory with "~" and the user name with "<user>" in every file.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -19,9 +19,9 @@ fn sh(cmd: &str, args: &[&str]) -> String {
         .unwrap_or_default()
 }
 
-/// Lấy một mục [khoá] trong file .reg của Wine (user.reg / system.reg), kèm các giá trị của nó.
+/// Gets one [key] section from Wine's .reg file (user.reg / system.reg), with its values.
 pub fn reg_section(reg_text: &str, key: &str) -> Option<String> {
-    // Trong file .reg của Wine, dấu \ trong tên khoá được ghi thành \\.
+    // In Wine's .reg file, a \ in a key name is written as \\.
     let header = format!("[{}]", key.replace('\\', "\\\\"));
     let start = reg_text.lines().position(|l| l.starts_with(&header))?;
     let body: Vec<&str> = reg_text
@@ -40,7 +40,7 @@ pub fn reg_section(reg_text: &str, key: &str) -> Option<String> {
     Some(body.join("\n"))
 }
 
-/// Thay thông tin cá nhân trong văn bản.
+/// Replaces personal information in text.
 pub fn redact(text: &str, home: &str, user: &str) -> String {
     let mut t = text.to_string();
     if !home.is_empty() && home != "/" {
@@ -57,7 +57,7 @@ fn is_secret_name(w: &str) -> bool {
     ["token", "password", "passwd", "secret", "apikey", "api_key"].iter().any(|k| l.contains(k))
 }
 
-/// Ẩn giá trị của tham số nhạy cảm: `token=abc`, `-garenaToken abc`, `--password abc`.
+/// Masks the value of sensitive arguments: `token=abc`, `-garenaToken abc`, `--password abc`.
 pub fn redact_secrets(text: &str) -> String {
     text.split('\n')
         .map(|line| {
@@ -126,7 +126,7 @@ fn system_info(prefix: &Path, wine: Option<&Path>) -> String {
     s
 }
 
-/// Tạo file zip báo cáo. `run_id`: chỉ lấy log của lần chạy đó (None: 5 lần gần nhất).
+/// Creates the report zip. `run_id`: only take the log of that run (None: the last 5 runs).
 pub fn export(prefix: &Path, wine: Option<&Path>, run_id: Option<u64>) -> Result<PathBuf, String> {
     let home = std::env::var("HOME").unwrap_or_default();
     let user = std::env::var("USER").unwrap_or_default();
@@ -152,7 +152,7 @@ pub fn export(prefix: &Path, wine: Option<&Path>, run_id: Option<u64>) -> Result
         logs.push(p);
     }
     if chosen.is_empty() {
-        // Chưa chạy app nào trong phiên này: lấy 5 file log mới nhất trong thư mục.
+        // No app has run in this session: take the 5 newest log files in the directory.
         if let Ok(rd) = std::fs::read_dir(crate::apprun::logs_dir()) {
             let mut v: Vec<_> = rd.flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
             v.sort_by(|a, b| b.0.cmp(&a.0));
@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn xoa_thong_tin_ca_nhan() {
         let t = "log: /Users/an/Sites/x.exe C:\\users\\an\\Desktop user=an";
-        // Tên quá ngắn (< 3 ký tự) dễ thay nhầm chữ khác: chỉ thay thư mục nhà.
+        // A very short name (< 3 chars) easily replaces other text by mistake: replace only the home directory.
         assert_eq!(redact(t, "/Users/an", "an"), "log: ~/Sites/x.exe C:\\users\\an\\Desktop user=an");
         let t = "/Users/nguyen/Sites/a.exe C:\\users\\nguyen\\Desktop";
         assert_eq!(redact(t, "/Users/nguyen", "nguyen"), "~/Sites/a.exe C:\\users\\<user>\\Desktop");
@@ -209,13 +209,13 @@ mod tests {
     }
 
     #[test]
-    #[ignore] // cần ổ C: ảo thật: cargo test -- --ignored xuat_bao_cao_that
+    #[ignore] // needs a real virtual C: drive: cargo test -- --ignored xuat_bao_cao_that
     fn xuat_bao_cao_that() {
         let root = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap();
         let prefix = root.join("runtime/prefix");
         let wine = root.join("runtime/wine-staging/Wine Staging.app/Contents/Resources/wine/bin/wine");
         let out = export(&prefix, Some(&wine), None).expect("xuất được báo cáo");
-        // -Z1: chỉ in tên file trong zip (không in dòng "Archive: <đường dẫn>" có tên người dùng).
+        // -Z1: print only file names in the zip (not the "Archive: <path>" line, which has the user name).
         let list = String::from_utf8_lossy(&Command::new("unzip").arg("-Z1").arg(&out).output().unwrap().stdout).to_string();
         for f in ["system.txt", "runs.json", "windows.json", "apps/"] {
             assert!(list.contains(f), "thiếu {f}:\n{list}");

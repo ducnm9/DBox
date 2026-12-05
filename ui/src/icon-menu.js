@@ -1,8 +1,9 @@
-// Quản lý shortcut trên desktop: mục thêm vào menu chuột phải (#ctxmenu), hộp thoại xác nhận /
-// đổi tên, và nút "Dọn shortcut hỏng" ở Start menu. Xoá shortcut KHÔNG gỡ app.
+// Desktop shortcut management: items added to the right-click menu (#ctxmenu), the confirm /
+// rename dialog, and the "Dọn shortcut hỏng" button in the Start menu.
+// Deleting a shortcut does NOT uninstall the app.
 import { invoke } from "@tauri-apps/api/core";
 
-// Hộp thoại nhỏ dùng lại kiểu .modal/.dialog. Trả về Promise: true/giá trị nhập, hoặc null nếu huỷ.
+// Small dialog reusing the .modal/.dialog style. Returns a Promise: true/the entered value, or null if cancelled.
 function dialog({ title, text, input, ok = "OK", danger = false }) {
   return new Promise((resolve) => {
     const m = document.createElement("div");
@@ -88,7 +89,7 @@ export async function cleanBroken(deps) {
   } catch (e) { deps.toast("Lỗi: " + e, 5000); }
 }
 
-// Thêm nút vào chân Start menu (không sửa index.html).
+// Add a button to the Start menu footer (without editing index.html).
 export function initCleanButton(deps) {
   const foot = document.querySelector("#startmenu .sm-foot");
   if (!foot || foot.querySelector("#btn-clean-broken")) return;
