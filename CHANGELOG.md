@@ -4,6 +4,18 @@ All notable changes to DBox are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- Processes left behind by a dead game are detected and offered for closing (`LEFTOVER_RULES`
+  in `importer.rs`). For FC Online these are the XIGNCODE3 processes `xcoronahost.xem` and
+  `xxd-0.xem`, which made the next launch fail with `E0191014` ("game client being run multiple
+  times"). They count as leftovers once neither `fczf.exe` nor `fclauncher.exe` runs and they are
+  older than 30 seconds.
+- Orphan detection now sees programs whose command line has no exe name (FC Online's `fczf.exe`,
+  started by Garena as `-garenaToken …`): the name comes from the program file the process maps.
+  Before, such a game stayed running for a day after its wineserver died.
+
 ## [0.3.0] - 2026-12-05
 
 ### Added

@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ICONS, appIcon } from "./icons.js";
-import "./filemanager.js"; // định nghĩa window.openFileManager
+import "./filemanager.js"; // defines window.openFileManager
 import { addIconMenuItems, initCleanButton } from "./icon-menu.js";
 import { setupImportDialog, startImport, pickAndImport } from "./import-dialog.js";
 
@@ -17,7 +17,7 @@ const toastEl = $("#toast");
 
 let state = { st: null, apps: [] };
 
-// ---- tiện ích -------------------------------------------------------------
+// ---- utilities ------------------------------------------------------------
 function setStatus(text, kind) {
   statusEl.title = text;
   statusEl.className = "status status--" + (kind || "busy");
@@ -47,19 +47,19 @@ const glyph = (a) => {
   return appIcon(a.key);
 };
 
-// ---- Thiết lập lần đầu -----------------------------------------------------
-// Tự chạy khi đủ điều kiện: có Wine mà chưa có ổ C: ảo thì tạo luôn, không cần bấm. Hiện danh
-// sách kiểm tra (Rosetta, Accessibility, dung lượng, ổ C:) kèm cách xử lý, tự cập nhật khi đủ.
+// ---- First-run setup -------------------------------------------------------
+// Runs by itself when conditions are met: if Wine exists but there is no virtual C: drive, create it with no
+// click needed. Shows a checklist (Rosetta, Accessibility, disk space, C: drive) with fixes, auto-updating when done.
 const ROSETTA_CMD = "softwareupdate --install-rosetta --agree-to-license";
 const OPTIONAL_KEYS = ["firefox", "7zip", "notepadpp"];
-let pre = null;            // kết quả preflight gần nhất
-let creating = false;      // đang tạo ổ C:
-let createFailed = false;  // đã thử tự tạo và lỗi: đợi người dùng bấm thử lại
-let setupManual = false;   // người dùng tự mở bảng từ Start
-let optionalPending = false; // vừa thiết lập xong trong phiên này: mời cài app tuỳ chọn
+let pre = null;            // latest preflight result
+let creating = false;      // creating the C: drive
+let createFailed = false;  // auto-create was tried and failed: wait for the user to retry
+let setupManual = false;   // the user opened the panel from Start
+let optionalPending = false; // setup just finished in this session: offer optional apps
 let setupPoll = null;
 let resetArm = null;
-let setupDismissed = false; // người dùng đã đóng bảng: không tự bật lại trong phiên này
+let setupDismissed = false; // the user closed the panel: do not reopen it in this session
 
 function chk(kind, text, hint, actions) {
   const li = document.createElement("li");
@@ -113,11 +113,11 @@ function renderSetup() {
     [["Sao chép lệnh", async () => { try { await navigator.clipboard.writeText(ROSETTA_CMD); toast("Đã sao chép lệnh."); } catch { toast(ROSETTA_CMD, 6000); } }]]));
   if (pre.macos_unsupported) list.appendChild(chk("warn", "macOS " + pre.macos + ": Rosetta không còn hỗ trợ app Intel",
     "DBox dự kiến không chạy được từ macOS 28 trở lên (xem docs/rosetta.md)."));
-  // Dung lượng
+  // Disk space
   if (pre.free_gb >= pre.need_gb) list.appendChild(chk("ok", "Dung lượng trống: " + pre.free_gb.toFixed(1) + " GB"));
   else list.appendChild(chk("warn", "Dung lượng trống thấp: " + pre.free_gb.toFixed(1) + " GB",
     "Nên còn ít nhất " + pre.need_gb + " GB cho ổ C: ảo và app."));
-  // Ổ C:
+  // C: drive
   if (st.prefix_ready) list.appendChild(chk("ok", "Ổ C: ảo đã có"));
   else if (creating) list.appendChild(chk("busy", "Đang tạo ổ C: ảo…", "Khoảng một phút, đừng đóng DBox."));
   else if (!st.wine_installed || !pre.rosetta) list.appendChild(chk("bad", "Chưa có ổ C: ảo", "Sẽ tự tạo khi đủ Wine và Rosetta."));
@@ -140,7 +140,7 @@ function renderSetup() {
   $("#btn-setup").classList.toggle("hidden", !(st.dev && !st.wine_installed));
   $("#btn-provision").classList.toggle("hidden", !(st.dev && st.prefix_ready));
   $("#btn-reset").classList.toggle("hidden", !(st.prefix_ready && !creating));
-  // Luôn đóng được. Chưa đủ điều kiện thì bảng chỉ ẩn đi, mở lại bằng Start → Thiết lập.
+  // Always closable. If conditions are not met the panel is only hidden; reopen via Start → Thiết lập.
   $("#btn-setup-close").classList.toggle("hidden", optionalPending && ready);
   $("#btn-setup-close").textContent = ready ? "Đóng" : "Để sau";
   $("#btn-restart").classList.toggle("hidden", pre.accessibility || creating);
@@ -154,7 +154,7 @@ function renderOptional(ready) {
   box.classList.toggle("hidden", !show);
   if (!show) return;
   const listEl = $("#optional-list");
-  if (listEl.dataset.keys === todo.map((a) => a.key).join()) return; // giữ ô đã tích
+  if (listEl.dataset.keys === todo.map((a) => a.key).join()) return; // keep checked boxes
   listEl.dataset.keys = todo.map((a) => a.key).join();
   listEl.innerHTML = "";
   for (const a of todo) {
@@ -188,23 +188,23 @@ async function startCreate() {
   await refresh();
 }
 
-// Cập nhật bảng thiết lập theo trạng thái; tự tạo ổ C: khi đủ điều kiện.
+// Update the setup panel from the state; auto-create the C: drive when conditions are met.
 async function updateSetup(skipPre) {
   const st = state.st;
   if (!st) return;
-  // Đã đủ và không ai mở bảng: khỏi chạy lại kiểm tra ở mỗi lần làm mới.
+  // Everything is ready and nobody opened the panel: skip re-running the check on every refresh.
   if (!skipPre && (!pre || !setupReady() || setupManual)) {
-    try { pre = await invoke("preflight"); } catch { /* giữ kết quả cũ */ }
+    try { pre = await invoke("preflight"); } catch { /* keep the old result */ }
   }
   if (!pre) return;
   if (st.wine_installed && !st.prefix_ready && pre.rosetta && !creating && !createFailed) {
-    startCreate(); // không chờ: tiến độ hiện qua sự kiện + renderSetup
+    startCreate(); // do not wait: progress shows via events + renderSetup
   }
   const ready = setupReady();
   const show = (!ready && !setupDismissed) || setupManual || optionalPending || creating;
   setupPanel.classList.toggle("hidden", !show);
   renderSetup();
-  // Chưa đủ: kiểm tra lại mỗi 3 giây (người dùng vừa cài Rosetta / cấp quyền thì tự chạy tiếp).
+  // Not ready: re-check every 3 seconds (continues by itself once the user installs Rosetta / grants permission).
   if (!ready && !setupPoll) setupPoll = setInterval(refreshPre, 3000);
   if (ready && setupPoll) { clearInterval(setupPoll); setupPoll = null; }
 }
@@ -225,7 +225,7 @@ $("#btn-provision").onclick = async () => {
   try { logLine(await invoke("provision", { key: "default" })); await refresh(); }
   catch (e) { logLine("Lỗi: " + e); }
 };
-// Tạo lại ổ C:: bấm hai lần (lần hai trong 5 giây) để xác nhận.
+// Recreate the C: drive: click twice (the second within 5 seconds) to confirm.
 $("#btn-reset").onclick = async () => {
   const b = $("#btn-reset");
   if (!resetArm) {
@@ -259,7 +259,7 @@ $("#btn-optional-install").onclick = async () => {
   await refresh();
 };
 
-// ---- trạng thái + vẽ desktop ---------------------------------------------
+// ---- state + desktop rendering -------------------------------------------
 async function refresh() {
   setStatus("Đang kiểm tra…", "busy");
   try {
@@ -279,7 +279,7 @@ async function refresh() {
   renderBackend();
 }
 
-// ---- Bộ chạy Wine: Wine Staging <-> CrossOver + DXMT (có DirectX 11) -----------
+// ---- Wine backend: Wine Staging <-> CrossOver + DXMT (with DirectX 11) -----------
 const BACKEND_NAME = { staging: "Wine Staging", cx: "CrossOver + DXMT (DirectX 11)" };
 async function renderBackend() {
   const b = await invoke("get_backend").catch(() => null);
@@ -338,7 +338,7 @@ function renderStartMenu() {
   fmItem.innerHTML = `<span class="e">🖥</span><span>File Manager</span><small></small>`;
   fmItem.onclick = () => { startMenu.classList.add("hidden"); window.openFileManager(); };
   list.appendChild(fmItem);
-  // Nhóm: "App của tôi" (app đã cài, catalog, shortcut) và "Công cụ Windows" (built-in).
+  // Groups: "App của tôi" (installed apps, catalog, shortcuts) and "Công cụ Windows" (built-in).
   for (const [group, title] of [["mine", "App của tôi"], ["tools", "Công cụ Windows"]]) {
     const apps = state.apps.filter((a) => (a.group || "mine") === group);
     if (!apps.length) continue;
@@ -359,7 +359,7 @@ function renderStartMenu() {
 }
 initCleanButton({ toast, refresh });
 
-// Taskbar: một nút cho mỗi cửa sổ Windows đang mở (dữ liệu thật từ dock.rs).
+// Taskbar: one button per open Windows window (real data from dock.rs).
 function renderTasks(list) {
   tasksEl.innerHTML = "";
   for (const w of list) {
@@ -376,7 +376,7 @@ function renderTasks(list) {
 listen("wine-windows", (e) => renderTasks(e.payload));
 invoke("wine_windows").then(renderTasks).catch(() => {});
 
-// Báo kích thước thật của desktop + taskbar cho dock.rs (để đặt cửa sổ đúng chỗ).
+// Report the real desktop + taskbar size to dock.rs (so windows are placed correctly).
 function reportViewport() {
   const tb = document.querySelector(".taskbar").getBoundingClientRect().height;
   invoke("set_viewport", { viewH: window.innerHeight, taskbarH: tb }).catch(() => {});
@@ -384,8 +384,8 @@ function reportViewport() {
 window.addEventListener("resize", reportViewport);
 reportViewport();
 
-// Khi đang mở Start menu / hộp thoại / thiết lập: báo dock.rs đừng nâng cửa sổ Windows
-// lên che chúng. Theo dõi class "hidden" nên mọi lớp phủ mới chỉ cần thêm vào danh sách.
+// While the Start menu / a dialog / setup is open: tell dock.rs not to raise Windows windows
+// over them. Watches the "hidden" class, so any new overlay only needs to be added to the list.
 const overlays = ["#startmenu", "#quit", "#setup", "#ctxmenu", "#winlayer", "#import"].map((s) => document.querySelector(s));
 let overlayOpen = null;
 function syncOverlay() {
@@ -399,7 +399,7 @@ const mo = new MutationObserver(syncOverlay);
 overlays.forEach((el) => mo.observe(el, { attributes: true, attributeFilter: ["class"] }));
 syncOverlay();
 
-// ---- chạy app -------------------------------------------------------------
+// ---- run app --------------------------------------------------------------
 async function launch(a, diag) {
   if (!a) return;
   if (!state.st?.prefix_ready) { toast("Hãy hoàn tất thiết lập trước."); setupPanel.classList.remove("hidden"); return; }
@@ -420,7 +420,7 @@ async function launch(a, diag) {
   }
 }
 
-// ---- Start menu + nút thiết lập ------------------------------------------
+// ---- Start menu + setup button -------------------------------------------
 $("#btn-start").onclick = (e) => { e.stopPropagation(); startMenu.classList.toggle("hidden"); };
 document.addEventListener("click", () => {
   startMenu.classList.add("hidden");
@@ -432,11 +432,11 @@ $("#btn-setup-open").onclick = () => { startMenu.classList.add("hidden"); setupM
 
 refresh();
 
-// ---- Thoát: hỏi trước khi đóng các chương trình Windows ---------------------
-// Bước 1: hộp thoại giữa màn hình (DBox nằm trên, cửa sổ Windows tạm không nổi lên).
-// Bước 2: nếu còn chương trình chưa đóng (thường đang hỏi lưu file), ẩn hộp thoại để
-//   người dùng trả lời chương trình đó, và hiện thanh chờ trên taskbar (luôn thấy được)
-//   với "Buộc thoát" / "Huỷ". Hết chương trình thì DBox tự thoát.
+// ---- Quit: ask before closing Windows programs ------------------------------
+// Step 1: a dialog in the middle of the screen (DBox on top, Windows windows temporarily not raised).
+// Step 2: if some programs are still open (usually asking to save a file), hide the dialog so
+//   the user can answer that program, and show a wait bar on the taskbar (always visible)
+//   with "Buộc thoát" / "Huỷ". When no programs remain, DBox quits by itself.
 const quitEl = $("#quit"), quitText = $("#quit-text"), quitOk = $("#quit-ok"), quitCancel = $("#quit-cancel");
 const quitBar = $("#quitbar"), quitBarText = $("#quitbar-text");
 let quitPoll = null;
@@ -444,7 +444,7 @@ function stopQuitPoll() { clearInterval(quitPoll); quitPoll = null; }
 function waitingText(progs) { return `Đang chờ ${progs.join(", ")} đóng…`; }
 
 function showQuit(progs) {
-  if (!quitBar.classList.contains("hidden")) return; // đang chờ ở bước 2 rồi
+  if (!quitBar.classList.contains("hidden")) return; // already waiting in step 2
   quitText.textContent = `Đang chạy: ${progs.join(", ")}.\n\nTừng chương trình sẽ được yêu cầu tự đóng trước, để game và tài liệu kịp lưu.`;
   quitOk.textContent = "Thoát";
   quitOk.disabled = quitCancel.disabled = false;
@@ -494,9 +494,9 @@ $("#quitbar-force").onclick = () => {
 };
 $("#quitbar-cancel").onclick = hideWaiting;
 
-// ---- Thông báo trên taskbar (luôn thấy được) ----------------------------------
+// ---- Notices on the taskbar (always visible) ----------------------------------
 const noticeEl = $("#notice"), noticeText = $("#notice-text"), noticeActs = $("#notice-actions");
-let noticeKey = null; // thông báo đang hiện thuộc về cái gì (vd "run:3", "orphans")
+let noticeKey = null; // what the visible notice belongs to (e.g. "run:3", "orphans")
 function showNotice(key, text, actions) {
   noticeKey = key;
   noticeText.textContent = text;
@@ -525,10 +525,10 @@ async function exportReport(runId) {
 }
 $("#btn-report").onclick = () => { startMenu.classList.add("hidden"); exportReport(null); };
 
-// ---- Báo lỗi khi app crash / không chạy được / không mở cửa sổ ----------------
-// apprun.rs gửi "app-run" mỗi khi trạng thái một lần chạy đổi.
+// ---- Report errors when an app crashes / fails to run / opens no window ----------------
+// apprun.rs sends "app-run" whenever the state of a run changes.
 const BAD = ["crashed", "failed", "no_window"];
-// Nguyên nhân chính trước, lưu ý về file .exe (dx11, arch32) sau.
+// Main cause first, then notes about the .exe file (dx11, arch32).
 const ORDER = ["broken_prefix", "missing_api", "missing_dll", "missing_mono", "load_fail", "crash", "exit_code", "no_window", "wine_diag", "dx11", "arch32"];
 const HINTS = ["dx11", "arch32"];
 function explain(r) {
@@ -551,23 +551,27 @@ listen("app-run", (e) => {
     ]);
     invoke("ui_log", { level: "warn", msg: `thông báo: ${explain(r)}` }).catch(() => {});
   } else if (r.state === "running" || r.state === "exited") {
-    // Lần chạy đang báo đã ổn (vd cửa sổ ra muộn) hoặc thoát bình thường.
+    // The run being reported is now fine (e.g. the window appeared late) or exited normally.
     hideNotice(key);
   }
-  // App vừa thoát (thường là trình cài đặt): làm mới desktop để hiện shortcut nó tạo.
+  // App just exited (usually an installer): refresh the desktop to show the shortcuts it created.
   if (["exited", "crashed", "failed"].includes(r.state)) refresh();
 });
 
-// ---- Tiến trình Wine mồ côi (wineserver đã chết, app không còn phản hồi) ------
+// ---- Orphan Wine processes (wineserver is dead, app no longer responds) ------
 listen("wine-orphans", (e) => {
   const list = e.payload;
   if (!list.length) { hideNotice("orphans"); return; }
-  // Chỉ nêu tên app của người dùng; tiến trình hệ thống của Wine gộp lại.
+  // Name only the user's apps; Wine system processes are merged.
   const SYS = ["services.exe", "winedevice.exe", "plugplay.exe", "svchost.exe", "explorer.exe", "rpcss.exe",
     "conhost.exe", "start.exe", "crashhelper.exe", "wineboot.exe", "winemenubuilder.exe"];
   const apps = [...new Set(list.map((o) => o.exe).filter((x) => !SYS.includes(x.toLowerCase())))];
   const who = apps.length ? apps.join(", ") : "Một số tiến trình nền của Wine";
-  showNotice("orphans", `${who} không còn phản hồi (Wine đã dừng giữa chừng): cửa sổ còn đó nhưng không dùng được nữa.`, [
+  const leftoverOnly = list.every((o) => o.reason === "leftover");
+  const msg = leftoverOnly
+    ? `${who} vẫn chạy dù game đã thoát. Phải đóng chúng thì mới mở lại được game (nếu không, game báo đang chạy nhiều lần).`
+    : `${who} không còn phản hồi (Wine đã dừng giữa chừng): cửa sổ còn đó nhưng không dùng được nữa.`;
+  showNotice("orphans", msg, [
     ["Đóng chúng", async () => {
       const n = await invoke("kill_orphans", { pids: list.map((o) => o.pid) }).catch(() => 0);
       toast(`Đã đóng ${n} tiến trình.`);
@@ -576,7 +580,7 @@ listen("wine-orphans", (e) => {
   ]);
 });
 
-// ---- Menu chuột phải: mở bình thường / chế độ chẩn đoán ------------------------
+// ---- Right-click menu: open normally / diagnostic mode ------------------------
 const ctx = $("#ctxmenu");
 const DIAG = [["crash", "Crash / không mở được"], ["graphics", "Đồ hoạ (DirectX)"], ["sound", "Âm thanh"], ["network", "Mạng"]];
 function showCtx(e, a) {
@@ -600,7 +604,7 @@ function showCtx(e, a) {
 }
 document.addEventListener("click", () => ctx.classList.add("hidden"));
 
-// ---- Lỗi JavaScript của giao diện -> log của DBox ------------------------------
+// ---- JavaScript errors in the UI -> DBox log ------------------------------
 window.addEventListener("error", (e) => {
   invoke("ui_log", { level: "error", msg: `${e.message} @ ${e.filename}:${e.lineno}:${e.colno}` }).catch(() => {});
 });
@@ -608,8 +612,8 @@ window.addEventListener("unhandledrejection", (e) => {
   invoke("ui_log", { level: "error", msg: `promise: ${e.reason}` }).catch(() => {});
 });
 
-// ---- Thả file vào DBox: chép vào ổ C: ảo rồi cài/chạy -------------------------
-// importplan.rs phân loại, hộp thoại xác nhận trước khi chép/chạy (xem import-dialog.js).
+// ---- Drop a file onto DBox: copy into the virtual C: drive, then install/run -------------
+// importplan.rs classifies, a confirmation dialog appears before copy/run (see import-dialog.js).
 const dropzone = $("#dropzone");
 getCurrentWebview().onDragDropEvent((e) => {
   const t = e.payload.type;
@@ -617,9 +621,9 @@ getCurrentWebview().onDragDropEvent((e) => {
   dropzone.classList.add("hidden");
   if (t === "drop" && e.payload.paths?.length) handleDrop(e.payload.paths);
 });
-listen("debug-drop", (e) => handleDrop(e.payload)); // chỉ bản dev (DBOX_AUTODROP)
+listen("debug-drop", (e) => handleDrop(e.payload)); // dev build only (DBOX_AUTODROP)
 
-// Hộp thoại xác nhận nằm ở import-dialog.js; ở đây chỉ kiểm tra đã thiết lập xong.
+// The confirmation dialog is in import-dialog.js; here we only check that setup is complete.
 setupImportDialog({ refresh: () => refresh(), ready: () => {
   if (state.st?.prefix_ready) return true;
   toast("Hãy hoàn tất thiết lập trước.");

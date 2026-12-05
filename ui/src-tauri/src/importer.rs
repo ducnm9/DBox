@@ -1,26 +1,26 @@
-// Thả file/thư mục vào DBox: chép vào ổ C: ảo rồi chạy (DBox không cho ổ C: ảo nhìn thấy ổ cứng
-// Mac, nên file người dùng muốn dùng phải được chép vào).
+// Drop a file/folder onto DBox: copy it into the virtual C: drive, then run it (DBox does not let the virtual C: drive
+// see the Mac disk, so files the user wants to use must be copied in).
 //
-//   file cài (setup/install/installer.exe, .msi)  -> C:\users\<user>\Downloads\DBox\  rồi chạy
-//   .exe thường (app không cần cài)              -> Desktop của Windows (thành icon) rồi chạy
-//   .zip                                          -> giải nén vào Downloads\DBox\<tên>\; chạy file
-//                                                    cài / .exe duy nhất bên trong, không thì mở thư mục
-//   thư mục                                       -> Desktop của Windows; có file cài thì chạy nó
+//   installer file (setup/install/installer.exe, .msi) -> C:\users\<user>\Downloads\DBox\ then run
+//   plain .exe (app needs no install)                  -> Windows Desktop (as an icon) then run
+//   .zip                                               -> extract to Downloads\DBox\<name>\; run the installer /
+//                                                         the only .exe inside, otherwise open the folder
+//   folder                                             -> Windows Desktop; if it has an installer, run it
 //
-// Chép bằng `cp -c` (nhân bản APFS: tức thì, không tốn thêm dung lượng khi cùng ổ đĩa).
+// Copied with `cp -c` (APFS clone: instant, uses no extra space on the same volume).
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-/// Việc cần làm sau khi chép: mở gì, với tham số nào.
+/// What to do after copying: what to open, with which arguments.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Launch {
     pub name: String,
-    /// Lệnh có sẵn của Wine (vd "msiexec", "winefile") hoặc đường dẫn Unix tới .exe.
+    /// A built-in Wine command (e.g. "msiexec", "winefile") or a Unix path to an .exe.
     pub target: String,
     pub args: Vec<String>,
-    /// Coi cửa sổ của MỌI tiến trình Windows mới là của lần chạy này. Dùng cho trình cài đặt:
-    /// nhiều trình cài (Inno Setup, NSIS) mở cửa sổ ở một tiến trình con khác tên.
+    /// Treat the windows of ANY new Windows process as belonging to this run. Used for installers:
+    /// many installers (Inno Setup, NSIS) open their window in a child process with a different name.
     pub loose: bool,
 }
 
@@ -29,7 +29,7 @@ pub struct Imported {
     pub source: String,
     /// installer | msi | app | zip | folder | unsupported
     pub kind: String,
-    /// Đường dẫn trong ổ C: ảo (Unix) và dạng Windows (C:\...).
+    /// Path inside the virtual C: drive (Unix) and its Windows form (C:\...).
     pub dest: String,
     pub win_path: String,
     pub launch: Option<Launch>,
@@ -41,15 +41,15 @@ pub(crate) fn user_dir(prefix: &Path) -> PathBuf {
     prefix.join("drive_c/users").join(user)
 }
 
-/// Đường dẫn Unix trong drive_c -> dạng Windows "C:\...". None nếu nằm ngoài ổ C:.
+/// Unix path inside drive_c -> Windows form "C:\...". None if it is outside the C: drive.
 pub fn to_windows(prefix: &Path, p: &Path) -> Option<String> {
     let rel = p.strip_prefix(prefix.join("drive_c")).ok()?;
     let s = rel.to_string_lossy().replace('/', "\\");
     Some(format!("C:\\{s}"))
 }
 
-/// Đường dẫn Windows "C:\..." -> đường dẫn Unix trong ổ C: ảo. Không phân biệt hoa thường (như
-/// Windows): nếu tên đúng y không có, tìm tên khớp khi bỏ qua hoa thường.
+/// Windows path "C:\..." -> Unix path in the virtual C: drive. Case-insensitive (like
+/// Windows): if the exact name is missing, look for a name that matches ignoring case.
 pub fn from_windows(prefix: &Path, win: &str) -> Option<PathBuf> {
     let rest = win.strip_prefix("C:\\").or_else(|| win.strip_prefix("c:\\"))?;
     let mut p = prefix.join("drive_c");
@@ -68,11 +68,11 @@ pub fn from_windows(prefix: &Path, win: &str) -> Option<PathBuf> {
     Some(p)
 }
 
-/// Tham số tương thích cho một .exe, kèm lý do (ghi vào log).
-/// - App nhúng trình duyệt CEF (có libcef.dll trong thư mục của nó, sâu tối đa 3 cấp): tắt GPU
-///   của CEF. Trên Wine/macOS, CEF vẽ bằng GPU ở một tiến trình riêng rồi chia sẻ texture sang
-///   tiến trình hiển thị; việc chia sẻ đó không chạy, nên khung nội dung đen xì. Kiểm chứng:
-///   Garena 2.0.1909 (FC Online) trên Wine CrossOver + DXMT: đen -> hiện đủ nội dung.
+/// Compatibility arguments for an .exe, with the reason (written to the log).
+/// - App embeds a CEF browser (libcef.dll in its folder, at most 3 levels deep): disable CEF's GPU.
+///   On Wine/macOS, CEF renders on the GPU in a separate process and shares textures with the
+///   display process; that sharing does not work, so the content frame is black. Verified:
+///   Garena 2.0.1909 (FC Online) on Wine CrossOver + DXMT: black -> full content shown.
 pub fn compat_args(exe: &Path) -> (Vec<String>, Option<String>) {
     fn has_cef(d: &Path, depth: u32) -> bool {
         let Ok(rd) = std::fs::read_dir(d) else { return false };
@@ -96,17 +96,17 @@ pub fn compat_args(exe: &Path) -> (Vec<String>, Option<String>) {
     }
 }
 
-/// DLL của bộ VC++ runtime (Microsoft) mà app hay kèm theo cạnh file .exe.
+/// VC++ runtime (Microsoft) DLLs that apps often ship next to the .exe file.
 const VC_RUNTIME_DLLS: &[&str] = &[
     "vcruntime140", "vcruntime140_1", "msvcp140", "msvcp140_1", "msvcp140_2",
     "msvcp140_atomic_wait", "msvcp140_codecvt_ids", "concrt140", "vccorlib140",
 ];
 
-/// Tìm các .exe có kèm VC++ runtime thật trong cùng thư mục: trả (tên exe viết thường, các DLL đó).
-/// Wine mặc định dùng bản builtin của nó thay cho các DLL này (kể cả khi app kèm bản thật).
-/// Phần mềm bảo vệ như Themida kiểm tra các DLL runtime và hỏng khi gặp bản builtin: FC Online
-/// (fclauncher.exe) quay 99% CPU, không hiện cửa sổ. Dùng bản app kèm theo ("native") thì chạy.
-/// Bỏ qua C:\windows; không đi theo symlink.
+/// Find .exe files that ship with a real VC++ runtime in the same folder: returns (lowercase exe name, those DLLs).
+/// By default Wine uses its builtin version in place of these DLLs (even when the app ships the real ones).
+/// Protection software such as Themida checks the runtime DLLs and breaks on the builtin version: FC Online
+/// (fclauncher.exe) spins at 99% CPU and shows no window. Using the app's own ("native") DLLs works.
+/// Skips C:\windows; does not follow symlinks.
 pub fn bundled_vc_runtime(drive_c: &Path) -> Vec<(String, Vec<String>)> {
     fn walk(d: &Path, depth: u32, out: &mut Vec<(String, Vec<String>)>) {
         let Ok(rd) = std::fs::read_dir(d) else { return };
@@ -147,7 +147,7 @@ pub fn bundled_vc_runtime(drive_c: &Path) -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// Nội dung file .reg đặt DllOverrides "native,builtin" theo từng exe (HKCU\Software\Wine\AppDefaults).
+/// Content of a .reg file that sets DllOverrides "native,builtin" per exe (HKCU\Software\Wine\AppDefaults).
 pub fn vc_runtime_reg(items: &[(String, Vec<String>)]) -> String {
     let mut s = String::from("Windows Registry Editor Version 5.00\r\n");
     for (exe, dlls) in items {
@@ -160,16 +160,16 @@ pub fn vc_runtime_reg(items: &[(String, Vec<String>)]) -> String {
     s
 }
 
-/// Quy tắc ép chạy dạng cửa sổ: (exe đánh dấu đúng game, file cấu hình cùng thư mục, khoá, giá trị
-/// cửa sổ). Game toàn màn hình trên Wine/macOS phủ kín màn hình Mac, nằm trên mọi cửa sổ và hay
-/// đen màn; ở dạng cửa sổ thì DBox gắn được nó vào khung. Game tự ghi lại giá trị toàn màn hình
-/// (vd sau khi bấm PLAY), nên DBox đặt lại trước mỗi lần chạy (xem main::enforce_windowed).
+/// Rules that force windowed mode: (exe identifying the game, config file in the same folder, key, windowed
+/// value). Fullscreen games on Wine/macOS cover the whole Mac screen, sit above every window and often
+/// go black; in windowed mode DBox can attach them to the frame. The game rewrites the fullscreen value itself
+/// (e.g. after clicking PLAY), so DBox resets it before each launch (see main::enforce_windowed).
 pub const WINDOWED_RULES: &[(&str, &str, &str, &str)] = &[
-    // FC Online (Garena): mojitodata\customoptions.ini, FULLSCREEN=1 là toàn màn hình.
+    // FC Online (Garena): mojitodata\customoptions.ini, FULLSCREEN=1 means fullscreen.
     ("fczf.exe", "customoptions.ini", "FULLSCREEN", "0"),
 ];
 
-/// Tìm các file cấu hình khớp WINDOWED_RULES: (đường dẫn file, khoá, giá trị cửa sổ).
+/// Find config files matching WINDOWED_RULES: (file path, key, windowed value).
 pub fn windowed_configs(drive_c: &Path) -> Vec<(PathBuf, &'static str, &'static str)> {
     fn walk(d: &Path, depth: u32, out: &mut Vec<(PathBuf, &'static str, &'static str)>) {
         let Ok(rd) = std::fs::read_dir(d) else { return };
@@ -200,24 +200,33 @@ pub fn windowed_configs(drive_c: &Path) -> Vec<(PathBuf, &'static str, &'static 
     out
 }
 
-/// Dòng đầu của file dxmt.conf do DBox tạo. File không có dòng này là của người dùng: không ghi đè.
+/// Companion processes of a game (anti-cheat): (game or launcher that owns them, companion process).
+/// When no owner process is running any more, the companion is a leftover of a dead session
+/// (e.g. the game was force-killed while hung). DBox reports it and offers to close it (orphan::find_leftovers).
+pub const LEFTOVER_RULES: &[(&[&str], &[&str])] = &[
+    // FC Online: a leftover XIGNCODE3 makes the next launch report E0191014 "Blocked due to the game client
+    // being run multiple times" (2026-12-05).
+    (&["fczf.exe", "fclauncher.exe"], &["xcoronahost.xem", "xxd-0.xem"]),
+];
+
+/// First line of a dxmt.conf file created by DBox. A file without this line belongs to the user: do not overwrite.
 pub const DXMT_CONF_MARK: &str = "# DBox: file này do DBox tạo. Xoá dòng này để DBox không ghi đè.";
 
-/// Cấu hình DXMT theo game: (exe đánh dấu đúng game, nội dung dxmt.conf). DXMT đọc `dxmt.conf`
-/// trong thư mục làm việc của tiến trình (src/util/config/config.cpp, DXMT v0.80); game do
-/// launcher mở nên biến môi trường DXMT_* không chắc tới được game, file thì luôn tới.
-/// Mục `[exe]` giới hạn cấu hình cho đúng exe đó.
+/// Per-game DXMT config: (exe identifying the game, dxmt.conf content). DXMT reads `dxmt.conf`
+/// in the process working directory (src/util/config/config.cpp, DXMT v0.80); the game is started by a
+/// launcher so DXMT_* environment variables may not reach the game, while the file always does.
+/// An `[exe]` section limits the config to that exe only.
 pub const DXMT_RULES: &[(&str, &str)] = &[
-    // FC Online: game không giới hạn FPS (FRAMELIMIT=0) và nghẽn ở CPU (Rosetta), nên thời gian
-    // khung hình dao động. Để Metal (CoreAnimation) giữ nhịp 60 khung/giây: khung đều, đỡ giật.
-    // 60 là ước số của 120 Hz (màn hình MacBook) và 60 Hz (màn hình ngoài) như DXMT yêu cầu.
-    // shaderMetalVersion=310: dịch shader sang Metal 3.1 thay vì 3.2 (mặc định trên macOS 15+).
-    // Thử nghiệm: FC Online làm GPU kẹt ở một gói lệnh không bao giờ xong (GPU 99% đến khi tắt
-    // game, 2026-12-05); đổi phiên bản Metal của shader để xem có tránh được shader lỗi không.
+    // FC Online: the game has no FPS limit (FRAMELIMIT=0) and is CPU-bound (Rosetta), so frame time
+    // fluctuates. Let Metal (CoreAnimation) pace at 60 frames/second: even frames, less stutter.
+    // 60 divides 120 Hz (MacBook display) and 60 Hz (external display) as DXMT requires.
+    // shaderMetalVersion=310: compile shaders to Metal 3.1 instead of 3.2 (default on macOS 15+).
+    // Experimental: FC Online leaves the GPU stuck on a command buffer that never finishes (GPU at 99% until the
+    // game is killed, 2026-12-05); change the shader Metal version to see whether it avoids the faulty shader.
     ("fczf.exe", "[fczf.exe]\nd3d11.preferredMaxFrameRate = 60\ndxmt.shaderMetalVersion = 310\n"),
 ];
 
-/// Tìm thư mục game khớp DXMT_RULES: (đường dẫn dxmt.conf, nội dung mong muốn).
+/// Find game folders matching DXMT_RULES: (dxmt.conf path, desired content).
 pub fn dxmt_configs(drive_c: &Path) -> Vec<(PathBuf, &'static str)> {
     fn walk(d: &Path, depth: u32, out: &mut Vec<(PathBuf, &'static str)>) {
         let Ok(rd) = std::fs::read_dir(d) else { return };
@@ -248,8 +257,8 @@ pub fn dxmt_configs(drive_c: &Path) -> Vec<(PathBuf, &'static str)> {
     out
 }
 
-/// Ghi dxmt.conf nếu chưa có, hoặc nếu là file DBox tạo mà nội dung đã cũ.
-/// Không đụng file người dùng tự viết (thiếu dòng DXMT_CONF_MARK). Trả true nếu đã ghi.
+/// Write dxmt.conf if missing, or if it is a DBox-created file whose content is outdated.
+/// Does not touch user-written files (missing the DXMT_CONF_MARK line). Returns true if written.
 pub fn write_dxmt_conf(path: &Path, body: &str) -> bool {
     let want = format!("{DXMT_CONF_MARK}\n{body}");
     match std::fs::read_to_string(path) {
@@ -258,8 +267,8 @@ pub fn write_dxmt_conf(path: &Path, body: &str) -> bool {
     }
 }
 
-/// Đặt `key=val` trong file kiểu ini (giữ nguyên các dòng khác và kiểu xuống dòng).
-/// Trả true nếu đã sửa file.
+/// Set `key=val` in an ini-style file (keeps the other lines and the line-ending style).
+/// Returns true if the file was modified.
 pub fn set_ini_value(path: &Path, key: &str, val: &str) -> bool {
     let Ok(txt) = std::fs::read_to_string(path) else { return false };
     let mut changed = false;
@@ -285,21 +294,21 @@ fn is_installer_name(stem: &str) -> bool {
     ["setup", "install", "installer", "cai-dat", "caidat"].iter().any(|k| s.contains(k))
 }
 
-/// Dấu hiệu của các bộ tạo trình cài đặt phổ biến, tìm trong phần đầu file .exe.
-/// Kiểm chứng: Notepad++ (NSIS) có "NullsoftInst", Firefox (7-Zip SFX) có "7zS.sfx".
+/// Signatures of common installer builders, searched in the first part of the .exe file.
+/// Verified: Notepad++ (NSIS) has "NullsoftInst", Firefox (7-Zip SFX) has "7zS.sfx".
 const INSTALLER_MARKS: &[&[u8]] = &[
     b"NullsoftInst",          // NSIS
     b"Inno Setup Setup Data", // Inno Setup
     b"InstallShield",
     b".wixburn",              // WiX Burn bundle
-    b"7zS.sfx",               // 7-Zip SFX (vd trình cài Firefox)
+    b"7zS.sfx",               // 7-Zip SFX (e.g. the Firefox installer)
     b"7zSD.sfx",
     b"Setup Factory",
     b"InstallAware",
     b"SquirrelSetup",
 ];
 
-/// Có phải trình cài đặt không: theo tên file, hoặc dấu hiệu trong 4 MB đầu.
+/// Whether it is an installer: by file name, or by signatures in the first 4 MB.
 pub fn looks_like_installer(p: &Path) -> bool {
     if is_installer_name(&stem_of(p)) {
         return true;
@@ -321,7 +330,7 @@ pub(crate) fn stem_of(p: &Path) -> String {
     p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "app".into())
 }
 
-/// Tên đích chưa tồn tại: "x.exe", rồi "x (2).exe", "x (3).exe"...
+/// Destination name that does not exist yet: "x.exe", then "x (2).exe", "x (3).exe"...
 pub(crate) fn unique(dir: &Path, name: &str) -> PathBuf {
     let p = dir.join(name);
     if !p.exists() {
@@ -332,7 +341,7 @@ pub(crate) fn unique(dir: &Path, name: &str) -> PathBuf {
     (2..1000).map(|i| dir.join(format!("{stem} ({i}){ext}"))).find(|p| !p.exists()).unwrap_or(p)
 }
 
-/// Các .exe trong thư mục (sâu tối đa 2 cấp), file cài đứng trước.
+/// The .exe files in a folder (at most 2 levels deep), installers first.
 fn exes_in(dir: &Path) -> Vec<PathBuf> {
     fn walk(d: &Path, depth: u32, out: &mut Vec<PathBuf>) {
         let Ok(rd) = std::fs::read_dir(d) else { return };
@@ -358,12 +367,12 @@ pub(crate) fn run_exe(p: &Path, loose: bool) -> Launch {
     Launch { name: stem_of(p), target: p.display().to_string(), args: vec![], loose }
 }
 
-/// Mở một thư mục trong ổ C: ảo bằng File Manager của DBox (open_app target "filemanager").
+/// Open a folder in the virtual C: drive with DBox's File Manager (open_app target "filemanager").
 fn open_folder(prefix: &Path, p: &Path) -> Option<Launch> {
     Some(Launch { name: format!("Thư mục {}", stem_of(p)), target: "filemanager".into(), args: vec![to_windows(prefix, p)?], loose: false })
 }
 
-/// Sau khi chép/giải nén một thư mục: chạy file cài, hoặc .exe duy nhất, không thì mở thư mục.
+/// After copying/extracting a folder: run the installer, or the only .exe, otherwise open the folder.
 pub(crate) fn launch_for_dir(prefix: &Path, dir: &Path) -> (Option<Launch>, String) {
     let exes = exes_in(dir);
     if let Some(i) = exes.iter().find(|p| looks_like_installer(p)) {
@@ -375,15 +384,15 @@ pub(crate) fn launch_for_dir(prefix: &Path, dir: &Path) -> (Option<Launch>, Stri
     (open_folder(prefix, dir), format!("Có {} file .exe: mở thư mục để chọn", exes.len()))
 }
 
-/// Nhập một đường dẫn (lập kế hoạch rồi thực hiện ngay, không tiến độ). Đường nhập có xác nhận
-/// và tiến độ nằm ở importplan.rs.
+/// Import a path (plan then execute immediately, no progress). The import path with confirmation
+/// and progress is in importplan.rs.
 pub fn import(prefix: &Path, src: &Path) -> Result<Imported, String> {
     crate::importplan::import_one(prefix, src)
 }
 
-/// Mở một shortcut: đọc .lnk để chạy thẳng file .exe đích (theo dõi được đúng tiến trình, thêm
-/// được tham số tương thích). Không đọc được thì nhờ start.exe mở (loose: chương trình thật chạy
-/// ở tiến trình khác).
+/// Open a shortcut: read the .lnk to run the target .exe directly (the right process can be tracked, and
+/// compatibility arguments can be added). If it cannot be read, ask start.exe to open it (loose: the real program
+/// runs in another process).
 pub(crate) fn lnk_launch(prefix: &Path, p: &Path) -> Option<Launch> {
     if let Some(l) = crate::lnk::read(p) {
         if let Some(exe) = from_windows(prefix, &l.target).filter(|e| e.is_file() && ext_of(e) == "exe") {
@@ -394,27 +403,27 @@ pub(crate) fn lnk_launch(prefix: &Path, p: &Path) -> Option<Launch> {
     Some(Launch { name: stem_of(p), target: "start".into(), args: vec![w], loose: true })
 }
 
-/// Một icon lấy từ Desktop / Start Menu của Windows.
+/// An icon taken from the Windows Desktop / Start Menu.
 #[derive(Clone, Debug)]
 pub struct DesktopItem {
     pub name: String,
     pub launch: Launch,
     /// "lnk" | "exe" | "folder"
     pub icon: &'static str,
-    /// Đường dẫn Unix của file .lnk/.exe/thư mục gốc (để đổi tên, xoá).
+    /// Unix path of the .lnk/.exe/root folder (for renaming, deleting).
     pub path: String,
-    /// Shortcut mà đích (trong ổ C:) không còn tồn tại.
+    /// Shortcut whose target (in the C: drive) no longer exists.
     pub broken: bool,
-    /// Lệnh gỡ cài đặt nếu tìm thấy (unins000.exe cạnh đích, hoặc shortcut "Uninstall" cùng thư mục Start Menu).
+    /// Uninstall command if found (unins000.exe next to the target, or an "Uninstall" shortcut in the same Start Menu folder).
     pub uninstall: Option<Launch>,
-    /// Thư mục chứa đích, dạng Windows "C:\..." (cho "Mở vị trí tệp"). Rỗng nếu không biết.
+    /// Folder containing the target, in Windows form "C:\..." (for "Open file location"). Empty if unknown.
     pub location: String,
 }
 
 const UNINSTALL_WORDS: [&str; 4] = ["uninstall", "gỡ", "go cai", "remove"];
 
-/// Đích của .lnk nằm trong ổ C: mà không còn tồn tại thì coi là hỏng. Đích ngoài ổ C: (không kiểm
-/// tra được) hoặc trong C:\windows (Wine tự quản) không bị coi là hỏng.
+/// A .lnk whose target is in the C: drive but no longer exists is considered broken. A target outside the C: drive (cannot be
+/// checked) or in C:\windows (managed by Wine) is not considered broken.
 pub(crate) fn lnk_is_broken(prefix: &Path, lnk: &Path) -> bool {
     let Some(l) = crate::lnk::read(lnk) else { return false };
     let t = l.target.trim();
@@ -438,7 +447,7 @@ fn find_uninstall(prefix: &Path, lnk: &Path, target: Option<&Path>) -> Option<La
             }
         }
     }
-    // Shortcut "Uninstall" cạnh shortcut này, trong thư mục con của Start Menu.
+    // "Uninstall" shortcut next to this shortcut, in a Start Menu subfolder.
     let dir = lnk.parent()?;
     if !dir.to_string_lossy().contains("Start Menu/Programs/") {
         return None;
@@ -473,8 +482,8 @@ fn lnk_item(prefix: &Path, p: &Path) -> Option<DesktopItem> {
     })
 }
 
-/// Shortcut trong Start Menu (trình cài thường chỉ tạo ở đây, không tạo trên Desktop). Bỏ mục
-/// gỡ cài đặt, hướng dẫn, trang web.
+/// Shortcuts in the Start Menu (installers usually create them only here, not on the Desktop). Skips uninstall
+/// entries, help and web pages.
 fn start_menu_items(prefix: &Path) -> Vec<DesktopItem> {
     let skip = ["uninstall", "gỡ", "go cai", "remove", "readme", "help", "website", "manual", "hướng dẫn"];
     let mut files = vec![];
@@ -515,8 +524,8 @@ pub(crate) fn walk_lnk(d: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Icon trên desktop DBox lấy từ Desktop của Windows (của người dùng và Public): shortcut
-/// (.lnk do trình cài đặt tạo), .exe, thư mục; sau đó là Start Menu.
+/// Icons on the DBox desktop taken from the Windows Desktop (user and Public): shortcuts
+/// (.lnk created by installers), .exe files, folders; then the Start Menu.
 pub fn desktop_items(prefix: &Path) -> Vec<DesktopItem> {
     let mut v = vec![];
     for dir in desktop_dirs(prefix) {
@@ -574,7 +583,7 @@ mod tests {
         std::fs::write(game.join("fczf.exe"), b"x").unwrap();
         let ini = game.join("customoptions.ini");
         std::fs::write(&ini, "FULLSCREEN=1\r\nSCREEN_WIDTH=1280\r\nACTIVATED_FULLSCREEN_DISPLAY=0\r\n").unwrap();
-        // Cùng tên file nhưng không có exe đánh dấu: không đụng tới.
+        // Same file name but no identifying exe: leave untouched.
         std::fs::create_dir_all(c.join("Other")).unwrap();
         std::fs::write(c.join("Other/customoptions.ini"), "FULLSCREEN=1\n").unwrap();
         let found = windowed_configs(&c);
@@ -584,7 +593,7 @@ mod tests {
             std::fs::read_to_string(&ini).unwrap(),
             "FULLSCREEN=0\r\nSCREEN_WIDTH=1280\r\nACTIVATED_FULLSCREEN_DISPLAY=0\r\n"
         );
-        assert!(!set_ini_value(&ini, "FULLSCREEN", "0")); // đã đúng: không ghi lại
+        assert!(!set_ini_value(&ini, "FULLSCREEN", "0")); // already correct: not written again
         let _ = std::fs::remove_dir_all(&c);
     }
 
@@ -605,9 +614,9 @@ mod tests {
         assert!(write_dxmt_conf(&conf, body));
         let txt = std::fs::read_to_string(&conf).unwrap();
         assert!(txt.starts_with(DXMT_CONF_MARK) && txt.contains("[fczf.exe]"));
-        assert!(!write_dxmt_conf(&conf, body)); // đã đúng: không ghi lại
-        assert!(write_dxmt_conf(&conf, "[fczf.exe]\nd3d11.preferredMaxFrameRate = 30\n")); // của DBox, cũ: cập nhật
-        std::fs::write(&conf, "d3d11.preferredMaxFrameRate = 120\n").unwrap(); // người dùng tự viết
+        assert!(!write_dxmt_conf(&conf, body)); // already correct: not written again
+        assert!(write_dxmt_conf(&conf, "[fczf.exe]\nd3d11.preferredMaxFrameRate = 30\n")); // DBox-created, outdated: updated
+        std::fs::write(&conf, "d3d11.preferredMaxFrameRate = 120\n").unwrap(); // written by the user
         assert!(!write_dxmt_conf(&conf, body));
         assert_eq!(std::fs::read_to_string(&conf).unwrap(), "d3d11.preferredMaxFrameRate = 120\n");
         let _ = std::fs::remove_dir_all(&c);
@@ -623,7 +632,7 @@ mod tests {
         for f in ["fclauncher.exe", "fczf.exe", "VCRUNTIME140.dll", "msvcp140.dll", "other.dll"] {
             std::fs::write(game.join(f), b"x").unwrap();
         }
-        // C:\windows bị bỏ qua; thư mục chỉ có msvcp140 (không có vcruntime140) không tính.
+        // C:\windows is skipped; a folder with only msvcp140 (no vcruntime140) does not count.
         std::fs::write(c.join("windows/system32/vcruntime140.dll"), b"x").unwrap();
         std::fs::write(c.join("windows/system32/a.exe"), b"x").unwrap();
         std::fs::create_dir_all(c.join("App")).unwrap();
@@ -647,7 +656,7 @@ mod tests {
 
     #[test]
     fn nhan_dien_trinh_cai_dat_that() {
-        // File thật trong dl/ (bỏ qua nếu không có).
+        // Real file in dl/ (skipped if missing).
         let dl = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dl");
         for (f, want) in [("notepadpp.exe", true), ("firefox.exe", true)] {
             let p = dl.join(f);
@@ -685,7 +694,7 @@ mod tests {
         assert_eq!(r.kind, "app");
         assert!(r.win_path.ends_with("\\Desktop\\MyApp.exe"), "{}", r.win_path);
         assert!(!r.launch.as_ref().unwrap().loose);
-        // Thả lại cùng file: không ghi đè.
+        // Dropping the same file again: no overwrite.
         let r2 = import(&pre, &src.join("MyApp.exe")).unwrap();
         assert!(r2.win_path.ends_with("MyApp (2).exe"), "{}", r2.win_path);
 
@@ -702,12 +711,12 @@ mod tests {
 
         assert_eq!(import(&pre, &src.join("readme.txt")).unwrap().kind, "unsupported");
 
-        // Thư mục game không có file cài: thành icon thư mục, không tự chạy.
+        // Game folder without an installer: becomes a folder icon, does not run automatically.
         let r = import(&pre, &src.join("Game")).unwrap();
         assert_eq!(r.kind, "folder");
         assert!(r.launch.is_none());
         assert!(Path::new(&r.dest).join("data/x.dat").exists(), "chép thiếu file con");
-        // Thư mục có setup.exe: chạy file cài.
+        // Folder with setup.exe: run the installer.
         let r = import(&pre, &src.join("Tool")).unwrap();
         assert!(r.launch.unwrap().target.ends_with("Tool/setup.exe"));
 

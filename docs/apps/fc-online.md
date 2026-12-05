@@ -39,7 +39,7 @@ Full investigation: [../research/fc-online-case-study.md](../research/fc-online-
   three quarters of the width.
 - Enabling fullscreen in the game's own settings still makes that session fullscreen (the Mac
   display mode no longer changes). The next launch is windowed again.
-- **Killing a frozen game leaves XIGNCODE3 running** (`xcoronahost.xem` at ~100% CPU, `xxd-0.xem`). The next launch fails with `E0191014` "Blocked due to the game client being run multiple times". Kill the leftovers, then PLAY again. DBox should clean them up.
+- **Killing a frozen game leaves XIGNCODE3 running** (`xcoronahost.xem` at ~100% CPU, `xxd-0.xem`). The next launch fails with `E0191014` "Blocked due to the game client being run multiple times". DBox detects them (`importer::LEFTOVER_RULES`) about 30-40 s after the game and `fclauncher.exe` are gone, and shows a notice with **Đóng chúng**.
 - Not tested: audio, game controllers, long sessions. The Linux community port
   reports in-match freezes on older Wine versions; watch for that.
 
