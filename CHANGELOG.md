@@ -6,6 +6,8 @@ All notable changes to DBox are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-19
+
 ### Fixed
 - Processes left behind by a dead game are detected and offered for closing (`LEFTOVER_RULES`
   in `importer.rs`). For FC Online these are the XIGNCODE3 processes `xcoronahost.xem` and
